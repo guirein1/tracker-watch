@@ -1,0 +1,18 @@
+# Tudo que o app grava é pessoal: leituras dos sites, aprovações, cookies e histórico.
+*.json
+!trackers.example.json
+*.db
+*.db-*
+*.sqlite*
+*.log
+*.tmp
+*.corrompido
+*.txt
+!requirements.txt
+*.crt
+.env
+profiles/
+capas/
+referencia/
+copias/
+__pycache__/

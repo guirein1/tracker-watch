@@ -1,0 +1,12 @@
+# Copie para ~/.config/systemd/user/ e ajuste o caminho.
+[Unit]
+Description=Tracker Watch
+
+[Service]
+WorkingDirectory=%h/tracker-watch
+Environment=TRACKERWATCH_BASE=/srv/media-stack
+ExecStart=/usr/bin/python3 %h/tracker-watch/server.py
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

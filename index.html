@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0f1419">
+<meta name="review" content="__TOKEN__">
+<title>Tracker Watch</title>
+<link rel="stylesheet" href="/style.css">
+<aside>
+  <b>Tracker Watch</b>
+  <nav id="menu" aria-label="Áreas"></nav>
+</aside>
+<main>
+  <div id="avisos" role="alert"></div>
+  <header>
+    <div><h1 id="titulo" tabindex="-1">Carregando…</h1><p id="sub"></p></div>
+    <button id="atualizar">Atualizar agora</button>
+  </header>
+  <div id="pagina"></div>
+</main>
+<div id="recado" role="status"></div>
+<dialog id="aprovar" aria-labelledby="ap-titulo">
+  <h2 id="ap-titulo"></h2>
+  <p id="ap-estado" role="status"></p>
+  <pre id="ap-texto"></pre>
+  <div class="acoes"><button id="ap-nao">Voltar</button><button id="ap-pc">Abrir no computador</button><button id="ap-sim" class="p">Aprovar e abrir formulário</button></div>
+</dialog>
+<script src="/ui.js"></script>
+</html>
