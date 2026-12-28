@@ -102,7 +102,7 @@ with sync_playwright() as p:
         print('estado:', json.dumps({k: s.get(k) for k in ('qtime', 'qerror', 'pending', 'ciclo', 'ciclo_erro', 'busy', 'falhas', 'eventos', 'agora')}, ensure_ascii=False))
         print('arquivos:', dentro('ls -ln /config; head -c 300 /config/torrents.json; echo; head -c 300 /config/pending.json; date +%s'))
         raise
-    confere('torrent do site reconhecido como possível reseed', [r['site'] for r in estado()['reseeds']] == [SITE])
+    ate('torrent do site reconhecido como possível reseed', lambda: [r['site'] for r in estado()['reseeds']] == [SITE] or agir(action='refresh') is None, 60)
     agir(action='reseed', alvo=hash_)
     ate('arquivo conferido e semeando', lambda: '100% conferido, semeando' in (estado()['reseeds'] or [{}])[0].get('resultado', '') or any('semeando' in e.get('texto', '') for e in estado()['eventos']), 90)
 

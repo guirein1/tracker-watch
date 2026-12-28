@@ -22,9 +22,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: ./testes-docker/preparar.sh
-      - name: Instalar
-        run: docker compose -f docker-compose.yml -f testes-docker/compose.yml up -d --build
-      - run: pip install playwright && playwright install --with-deps chromium
+      - name: Instalar o pacote e, ao mesmo tempo, o navegador do teste
+        run: |
+          (pip install -q playwright && playwright install --with-deps --only-shell chromium) > navegador.log 2>&1 & n=$!
+          docker compose -f docker-compose.yml -f testes-docker/compose.yml up -d --build
+          wait $n || { cat navegador.log; exit 1; }
       - name: Usar o pacote
         run: python3 testes-docker/prova.py
       - name: Registro
