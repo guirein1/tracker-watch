@@ -121,19 +121,16 @@ with sync_playwright() as p:
     def digitar(t):
         j.fill('#texto', t); j.click('#colar button'); j.wait_for_timeout(1500)
 
+    # Posições na janela de 1280 x 960: usuário, senha, Entrar e, no alto, Confirmar sessão.
+    j.mouse.click(200, 265)
     digitar('teste')
-    j.locator('#tela canvas').focus()
-    j.keyboard.press('Tab')
+    j.mouse.click(200, 322)
     digitar('Senha-çã#1')
     j.screenshot(path=FOTOS / '4-digitado.jpg', type='jpeg', quality=40)
-    j.locator('#tela canvas').focus()
-    j.keyboard.press('Enter')
-    j.wait_for_timeout(6000)
+    j.mouse.click(116, 380)
+    j.wait_for_timeout(5000)
     j.screenshot(path=FOTOS / '5-dentro-do-site.jpg', type='jpeg', quality=40)
-    # "Confirmar sessão" fica no alto, à direita, ao lado de "Recarregar".
-    c = j.locator('#tela canvas').bounding_box()
-    e = c['width'] / 1140
-    j.mouse.click(c['x'] + 960 * e, c['y'] + 55 * e)
+    j.mouse.click(1012, 117)
     j.wait_for_timeout(2500)
     j.screenshot(path=FOTOS / '6-depois.jpg', type='jpeg', quality=40)
     try:
