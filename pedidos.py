@@ -1,21 +1,16 @@
 """Regras dos pedidos: o que procurar, quando, e como interpretar a lista do site.
 Nada aqui abre janela nem acessa a rede."""
 import re
+import config as cfg
 from unicodedata import normalize
 
-POR_DIA = 4             # buscas automáticas por site a cada 24 horas
-ENTRE = 90 * 60         # intervalo mínimo entre buscas automáticas no mesmo site
-ESPERANDO = 10          # com tantos prontos sem resposta, para de procurar mais
 VALE = 900              # uma conferência libera a aprovação por 15 minutos
 GUARDAR = 90 * 86400    # não procura o mesmo item de novo antes disso
 
 FILA, BUSCANDO = 'Na fila', 'Em conferência'
 LIVRE, DUPLICATA, INCERTO = 'Sem correspondência', 'Possível duplicata', 'Inconclusivo'
 EXISTE = 'Já existe'
-# O formulário destes sites diz quantas versões da obra já existem lá: serve de prova quando a busca do Sonarr falha.
-CONFERE_NO_SITE = ('amigos-share.club',)
 SEM_BUSCA = 'sem busca'
-INDEXADOR = {'capybarabr.com': 'capybara', 'samaritano.cc': 'samaritano', 'amigos-share.club': 'amigos'}
 # UNIT3D: "There is no result in database for query" / "Não há resultado no banco de dados para consulta"
 VAZIO = r'no results?\b|(?:n[ãa]o h[áa]|sem|nenhum) resultados?|no records|nenhum resultado|nenhum pedido|no requests found|não foram encontrados|nada encontrado|nothing to show|nenhum[^.\n]{0,40}encontrad'
 
@@ -74,11 +69,11 @@ def por_que_incerto(termo, dados):
 def escolher(pendentes, checks, site, agora):
     """Próximo item para a busca automática neste site, ou None."""
     autos = sorted((c for c in checks if c.get('auto') and c['site'] == site), key=lambda c: -c['criado'])
-    if autos and agora - autos[0]['criado'] < ENTRE or sum(agora - c['criado'] < 86400 for c in autos) >= POR_DIA:
+    if autos and agora - autos[0]['criado'] < cfg.limite('busca_intervalo_min') * 60 or sum(agora - c['criado'] < 86400 for c in autos) >= cfg.limite('buscas_dia'):
         return None
     if travado(autos):
         return None
-    if sum(c['result'] == LIVRE and not c.get('approved') and not c.get('descartado') for c in checks) >= ESPERANDO:
+    if sum(c['result'] == LIVRE and not c.get('approved') and not c.get('descartado') for c in checks) >= cfg.limite('prontos_max'):
         return None
     vistos = {c['item']['id'] for c in checks}
     livres = [x for x in pendentes if x['id'] not in vistos]
@@ -99,14 +94,15 @@ def no_acervo(site, resultados, indexadores, saude):
     serve = [r for r in resultados if not r.get('rejected')]
     if serve:
         return EXISTE, f'Dá para baixar agora: {serve[0]["title"]} ({serve[0].get("indexer", "?")})'
-    marca = INDEXADOR[site]
+    marca = cfg.marca(site)
     meus = [i for i in indexadores if marca in norma(i['name']) and i.get('enableInteractiveSearch')]
     if not meus:
         return INCERTO, 'Este site não está na busca do Radarr ou do Sonarr'
     for h in saude:
         texto = norma(h.get('message', ''))
         if h.get('source', '').startswith('Indexer') and (any(norma(i['name']) in texto for i in meus) or 'allindexers' in texto or 'noindexers' in texto):
-            if site in CONFERE_NO_SITE:
+            # O formulário do Amigos Share diz quantas versões da obra já existem lá: serve de prova quando a busca do Sonarr falha.
+            if cfg.tracker(site)['sistema'] == 'asc':
                 return None, SEM_BUSCA
             return INCERTO, 'O Radarr ou o Sonarr não está conseguindo buscar neste site agora. Tente de novo mais tarde'
     aqui = [r for r in resultados if marca in norma(r.get('indexer', ''))]

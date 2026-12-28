@@ -1,10 +1,10 @@
 """Seeds: tempo de H&R que falta, retorno de disco e torrents parados.
 
-As regras de cada tracker ficam em trackers.json (veja trackers.example.json).
-Só cuida do que JÁ está no qBittorrent.
+As regras ficam em trackers.json. Só cuida do que JÁ está no qBittorrent.
 Nunca apaga torrents nem arquivos."""
 import hashlib, json, os, re, subprocess, time, urllib.error, urllib.parse
 from pathlib import Path
+import config as cfg
 from resume import bdec
 
 SEMEANDO = ('uploading', 'stalledUP', 'queuedUP', 'forcedUP', 'checkingUP')
@@ -101,7 +101,7 @@ def docker(*args, timeout=30):
 
 
 def container_ve(volume):
-    r = docker('exec', 'qbittorrent', 'cat', volume + '/.qb-volume-id')
+    r = docker('exec', cfg.conexao('qbittorrent')['conteiner'], 'cat', volume + '/.qb-volume-id')
     return r.returncode == 0 and r.stdout.strip() == uuid_esperado(volume)
 
 
@@ -249,7 +249,7 @@ def retomar_disco(q, volume, bt):
 
 
 def reiniciar_qbit(qlist, espera=240):
-    r = docker('restart', '-t', '120', 'qbittorrent', timeout=180)
+    r = docker('restart', '-t', '120', cfg.conexao('qbittorrent')['conteiner'], timeout=180)
     if r.returncode:
         raise RuntimeError('docker: ' + r.stderr.strip()[:120])
     fim = time.time() + espera

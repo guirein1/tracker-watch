@@ -1,0 +1,33 @@
+# Só para testes: instala o pacote ao lado de programas de verdade e de um site de mentira.
+services:
+  tracker-watch:
+    environment:
+      GIO_USE_VFS: local
+    volumes:
+      - ./testes-docker/tmp/ca-junto.crt:/etc/ssl/certs/ca-certificates.crt:ro
+    depends_on: [site, radarr, sonarr, qbittorrent, prowlarr]
+  site:
+    image: python:3.13-slim
+    command: python -u /site.py
+    volumes:
+      - ./testes-docker/site.py:/site.py:ro
+      - ./testes-docker/tmp:/cert:ro
+    networks:
+      default:
+        aliases: [site-teste.example]
+  radarr: &arr
+    image: lscr.io/linuxserver/radarr:latest
+    environment: {PUID: 1234, PGID: 1234, TZ: America/Sao_Paulo}
+    volumes: ["./testes-docker/tmp/radarr:/config", "./testes-docker/tmp/torrents:/data"]
+  sonarr:
+    <<: *arr
+    image: lscr.io/linuxserver/sonarr:latest
+    volumes: ["./testes-docker/tmp/sonarr:/config", "./testes-docker/tmp/torrents:/data"]
+  prowlarr:
+    <<: *arr
+    image: lscr.io/linuxserver/prowlarr:latest
+    volumes: ["./testes-docker/tmp/prowlarr:/config"]
+  qbittorrent:
+    <<: *arr
+    image: lscr.io/linuxserver/qbittorrent:latest
+    volumes: ["./testes-docker/tmp/qbittorrent:/config", "./testes-docker/tmp/torrents:/data"]

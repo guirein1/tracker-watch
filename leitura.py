@@ -9,10 +9,10 @@ LIDO = ('Conectado', 'Consulta parcial')
 PRECISA_LOGIN = 'Sessão expirada'
 
 
-def proxima(agenda, status, agora):
+def proxima(agenda, status, agora, intervalo=INTERVALO):
     """Recebe a agenda de um site e o resultado da leitura. Devolve a agenda nova."""
     if status in LIDO:
-        return dict(falhas=0, proxima=agora + INTERVALO, ajuda='', erro='')
+        return dict(falhas=0, proxima=agora + intervalo, ajuda='', erro='')
     falhas = agenda.get('falhas', 0) + 1
     if status == PRECISA_LOGIN:
         # Insistir não resolve: só o dono da conta pode entrar.

@@ -1,0 +1,58 @@
+name: Testes
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  codigo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install requests
+      - run: python3 test.py
+      - run: python3 test_config.py
+      - run: python3 test_acesso.py
+      - run: for f in *.js; do node --check --input-type=module < "$f"; done
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./testes-docker/preparar.sh
+      - name: Instalar o pacote e, ao mesmo tempo, o navegador do teste
+        run: |
+          (pip install -q playwright && playwright install --with-deps --only-shell chromium) > navegador.log 2>&1 & n=$!
+          docker compose -f docker-compose.yml -f testes-docker/compose.yml up -d --build
+          wait $n || { cat navegador.log; exit 1; }
+      - name: Usar o pacote
+        run: python3 testes-docker/prova.py
+      - name: Registro
+        if: always()
+        run: |
+          docker image ls tracker-watch
+          docker compose -f docker-compose.yml -f testes-docker/compose.yml logs --tail 80 tracker-watch site
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fotos
+          path: testes-docker/fotos
+  instalar-da-versao:
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Seguir o README, sem Git
+        run: |
+          mkdir tracker-watch
+          curl -fL "https://github.com/$GITHUB_REPOSITORY/archive/refs/tags/$GITHUB_REF_NAME.tar.gz" | tar xz --strip-components=1 -C tracker-watch
+          cd tracker-watch
+          mkdir ../torrents
+          sed "s#^TORRENTS=.*#TORRENTS=$PWD/../torrents#" .env.example > .env
+          docker compose up -d --build
+          for i in $(seq 30); do curl -sf http://127.0.0.1:8796/saude && break; sleep 1; done
+          curl -sf http://127.0.0.1:8796/ | grep -q 'Senha do painel'
+          docker compose logs tracker-watch | grep 'Tracker Watch 0'

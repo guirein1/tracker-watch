@@ -1,0 +1,31 @@
+name: Contar um problema
+description: Algo deu errado ou não funcionou como você esperava
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Esta página é pública. **Não cole** passkey, cookie, chave de API, usuário, link de download nem a tela com seus torrents."
+  - type: textarea
+    id: aconteceu
+    attributes:
+      label: O que aconteceu?
+      description: O que você fez, o que esperava e o que viu.
+    validations: {required: true}
+  - type: textarea
+    id: relatorio
+    attributes:
+      label: Relatório do app
+      description: Em Ajustes > Relatório. Ele não leva nome de site, título, endereço nem chave. Leia antes de colar.
+      render: text
+  - type: dropdown
+    id: sistema
+    attributes:
+      label: O problema é com que tipo de site?
+      options: [Nenhum site, UNIT3D, Amigos Share, Outro, Não sei]
+  - type: checkboxes
+    id: conferi
+    attributes:
+      label: Antes de enviar
+      options:
+        - label: Conferi que não há nada pessoal no texto nem nas imagens.
+          required: true

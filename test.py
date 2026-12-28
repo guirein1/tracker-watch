@@ -1,7 +1,10 @@
+import cenario_de_teste
 import re,server as s, tempfile, data,unittest,leitura,seeds,pedidos,avisos,json,time,io,trocas,os,shutil,hashlib,urllib.error
 from urllib.parse import parse_qs
 from unittest.mock import patch
 from pathlib import Path
+import config
+config.PASTA=Path(tempfile.mkdtemp());config.carregar()  # os testes nunca leem nem gravam a configuração de verdade
 class Approval(unittest.TestCase):
  def test_guard(self):
   with tempfile.TemporaryDirectory() as tmp,patch.object(data,'HOME',Path(tmp)),patch.object(s,'HOME',Path(tmp)),patch.object(s,'portal') as portal,patch.object(s,'current') as live:
@@ -45,7 +48,7 @@ class Leituras(unittest.TestCase):
 class Painel(unittest.TestCase):
  def setUp(self):
   tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup);self.dir=Path(tmp.name)
-  for p in (patch.object(data,'HOME',self.dir),patch.object(s,'HOME',self.dir),patch.object(s,'active',{}),patch.object(s,'acervo',dict(falhas=0,proxima=10**12)),patch.object(s,'registro',leitura.Registro(self.dir/'eventos.db'))):
+  for p in (patch.object(config,'PASTA',self.dir),patch.object(config,'_dados',None),patch.object(config,'problema',''),patch.object(data,'HOME',self.dir),patch.object(s,'HOME',self.dir),patch.object(s,'active',{}),patch.object(s,'acervo',dict(falhas=0,proxima=10**12)),patch.object(s,'registro',leitura.Registro(self.dir/'eventos.db'))):
    p.start();self.addCleanup(p.stop)
 class Ciclo(Painel):
  def test_site_que_falhou_volta_a_ser_lido(self):
@@ -66,7 +69,7 @@ class Ciclo(Painel):
    self.assertNotEqual(portal.call_args[0][0],'samaritano.cc')
  def test_painel_sobrevive_a_arquivo_ruim(self):
   (self.dir/'torrents.json').write_text('{quebrado');(self.dir/'samaritano.cc.json').write_text('')
-  with patch.object(s,'BASE',self.dir):e=s.state()
+  with patch.object(s.cfg,'base',lambda:self.dir):e=s.state()
   json.dumps(e)
   self.assertEqual(len(e['sites']),5);self.assertEqual(e['falhas'],[])
   self.assertTrue((self.dir/'torrents.json.corrompido').exists())
@@ -145,15 +148,11 @@ class SessaoQbit(unittest.TestCase):
     if conta.get('sempre') or conta['usos']>2 or h.headers.get('Cookie')!=f"SID={conta['login']}":return h.r(403,b'Forbidden')
     conta['posts'].append(corpo);h.r(200,b'[]')
   sv=http.server.ThreadingHTTPServer(('127.0.0.1',0),H);threading.Thread(target=sv.serve_forever,daemon=True).start();self.addCleanup(sv.server_close);self.addCleanup(sv.shutdown)
-  class DB:
-   execute=lambda s,q:s
-   fetchone=lambda s:('{"username":"u","password":"p"}',)
-  with patch.object(client,'QBIT','http://127.0.0.1:%d'%sv.server_port),patch.object(client.sqlite3,'connect',lambda *a,**k:DB()):
-   q=client.qlist()
-   for i in range(7):self.assertEqual(q('torrents/x',b'c%d'%i).read(),b'[]')
-   self.assertEqual(conta['posts'],[b'c%d'%i for i in range(7)]);self.assertEqual(conta['login'],4)
-   conta['sempre']=True
-   with self.assertRaises(urllib.error.HTTPError):q('torrents/x')
+  q=client.qlist('http://127.0.0.1:%d'%sv.server_port,dict(username='u',password='p'))
+  for i in range(7):self.assertEqual(q('torrents/x',b'c%d'%i).read(),b'[]')
+  self.assertEqual(conta['posts'],[b'c%d'%i for i in range(7)]);self.assertEqual(conta['login'],4)
+  conta['sempre']=True
+  with self.assertRaises(urllib.error.HTTPError):q('torrents/x')
 class Seeds(unittest.TestCase):
  def falta(self,**t):return seeds.faltam(dict(total_size=1000,**t),seeds.regra(['x.a.b'],CFG),CFG)
  def test_regra_de_hr(self):
@@ -299,10 +298,10 @@ class FluxoDoPedido(Painel):
   s.lupa.acquire()
   self.op('buscar',id=self.x['id']);s.operate(dict(action='buscar',site='capybarabr.com',id=self.x['id']))
   s.procurar_no_acervo(self.c()['token']);self.assertEqual([c['result'] for c in s.checks()],[pedidos.EXISTE]*2)
- def test_nada_age_sozinho_sem_ligar(self):
-  self.assertFalse({'ligada'}&set(s.modos().values()));s.procurar_sozinho(10**9);self.assertEqual(list(s.checks()),[]);s.portal.assert_not_called()
+ def test_de_fabrica_nada_roda_sozinho(self):
+  self.assertNotIn('ligada',s.modos().values());s.procurar_sozinho(10**9);self.assertEqual(list(s.checks()),[]);s.portal.assert_not_called()
  def test_nunca_envia_nem_aprova_sozinho(self):
-  s.save('ajustes.json',dict(s.read('ajustes.json',{}),busca='ligada'))
+  s.operate(dict(action='automacao',nome='busca',modo='ligada'))
   s.procurar_sozinho(10**9);self.assertEqual(self.c()['auto'],True);self.assertFalse(self.c().get('approved'))
   s.procurar_sozinho(10**9);self.assertEqual(len(list(s.checks())),1)
  def test_nao_pede_o_que_ja_existe(self):
@@ -387,8 +386,7 @@ class Trocas(unittest.TestCase):
  """Arquivos de verdade e um qBittorrent de mentira."""
  def setUp(self):
   self.recusa=0;self.d=tempfile.mkdtemp(dir='/tmp');self.ap=[];self.ts={};self.fs={};self.msg={}
-  for alvo,v in (('GRANDE',1000),('DISCOS','/tmp/')):
-   p=patch.object(trocas,alvo,v);p.start();self.addCleanup(p.stop)
+  for p in (patch.object(trocas,'GRANDE',1000),patch.dict(config.dados()['pastas'],discos='/tmp/')):p.start();self.addCleanup(p.stop)
   p=patch.object(trocas.os.path,'ismount',lambda x:True);p.start();self.addCleanup(p.stop)
   self.addCleanup(shutil.rmtree,self.d)
  def por(self,h,nome,arqs,completo=True,msg='Torrent has been deleted'):
@@ -494,4 +492,5 @@ class Trocas(unittest.TestCase):
   self.assertEqual(self.plano([self.por('a'*40,'Filme.2020.1080p',{'f.mkv':b'x'*50},completo=False)],cai),{})
  def test_sem_api(self):
   self.assertEqual(self.plano([self.por('a'*40,'Filme.2020.1080p',{'f.mkv':b'x'*5000})],lambda s:None)['a'*40]['acao'],'soltar')
+from test_config import Migracao,Trackers,Regras,Conexoes,Outros
 if __name__=='__main__':unittest.main()

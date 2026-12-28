@@ -1,12 +1,12 @@
 from pathlib import Path
 import requests,sqlite3,json,os,time,datetime,re,threading,collections,urllib.parse as url,xml.etree.ElementTree as et
 from client import qlist
-import seeds,trocas,config
+import config as cfg
+from config import sites
+import seeds,trocas
 os.umask(0o077)
-HOME=Path(__file__).resolve().parent
-BASE=config.BASE
-CFG=BASE/'config'
-sites={'capybarabr.com':'CapybaraBR','samaritano.cc':'Samaritano','amigos-share.club':'Amigos Share Club','dirtybytes.net':'DirtyBytes','digitalcore.club':'DigitalCore'}
+HOME=cfg.PASTA
+HOME.mkdir(mode=0o700,parents=True,exist_ok=True)
 lock=threading.RLock()
 def save(name,value):
  with lock:
@@ -24,9 +24,7 @@ def read(name,default):
   except OSError:pass
   return default
 def api(a,path,espera=65):
- port={'sonarr':8989,'radarr':7878}[a]
- key=et.parse(CFG/a/'config.xml').findtext('ApiKey')
- r=requests.get(f'http://127.0.0.1:{port}/api/v3/{path}',headers={'X-Api-Key':key},timeout=espera)
+ r=requests.get(f'{cfg.url(a)}/api/v3/{path}',headers={'X-Api-Key':cfg.chave(a)},timeout=espera)
  r.raise_for_status()
  return r.json()
 def pages(a,p):
@@ -51,9 +49,7 @@ def candidate(a,m,n=0,eps=None):
   if m['hasFile'] or not any(released(m.get(k)) for k in ['digitalRelease','physicalRelease']):return
  else:
   if not n or not eps or not any(s['seasonNumber']==n and s['monitored'] for s in m['seasons']):return
- path=m['path'].lower()
- cat='Filmes' if a=='radarr' else 'Doramas' if '/doramas/' in path or m['qualityProfileId'] in config.PERFIS_ORIGINAL else 'Programas de TV' if '/programas de tv/' in path else 'Desenhos' if '/desenhos/' in path or '/novos desenhos animados/' in path else 'Séries'
- return dict(category=cat,genres=sorted(m.get('genres') or []),id=f"{a}-{m['id']}-{n}",app=a,local=m['id'],title=m['title'],original=m.get('originalTitle') or m['title'],year=m.get('year'),season=n,episodes=sorted(set(eps or [])),tmdb=m.get('tmdbId'),tvdb=m.get('tvdbId'),imdb=m.get('imdbId'),profile=m['qualityProfileId'])
+ return dict(category=cfg.categoria(a,m['path'],m['qualityProfileId']),genres=sorted(m.get('genres') or []),id=f"{a}-{m['id']}-{n}",app=a,local=m['id'],title=m['title'],original=m.get('originalTitle') or m['title'],year=m.get('year'),season=n,episodes=sorted(set(eps or [])),tmdb=m.get('tmdbId'),tvdb=m.get('tvdbId'),imdb=m.get('imdbId'),profile=m['qualityProfileId'])
 def missing(e):
  return e['monitored'] and not e['hasFile'] and e['seasonNumber']>0 and released(e.get('airDateUtc'))
 def current(x):
@@ -84,11 +80,10 @@ def torrents():
  q=qlist();out=[];active=[];devendo=[];fora=set();removidos=[];agora=int(time.time())
  antes=read('torrents.json',{}).get('data',{})
  desde={(a['site'],a['title'],a['kind']):a['desde'] for a in antes.get('alerts',[]) if a.get('desde')}
- try:regras=json.loads(config.REGRAS.read_text('utf-8-sig'))
- except (OSError,ValueError):regras=None
+ regras=cfg.ler_regras()
  ts=json.load(q('torrents/info'));reseeds=[];avisos_hr=[m['title'] for s in sites for m in read(s+'.json',{}).get('messages',[]) if m.get('secao',m['kind']) in ('Risco','Pré-avisos','H&R')]
- missing=collections.Counter('/'.join(t['content_path'].split('/')[:3]) for t in ts if t['state']=='missingFiles' and t['content_path'].startswith('/mnt/'))
- volumes={v:n for v,n in missing.items() if n>=20}
+ missing=collections.Counter('/'.join(t['content_path'].split('/')[:3]) for t in ts if t['state']=='missingFiles' and t['content_path'].startswith(cfg.dados()['pastas']['discos']))
+ volumes={v:n for v,n in missing.items() if n>=cfg.limite('disco_torrents')}
  disco=lambda t:next((v for v in volumes if t['content_path'].startswith(v+'/')),'')
  for t in ts:
   if not t.get('private'):continue
@@ -97,7 +92,7 @@ def torrents():
   for tr in json.load(q('torrents/trackers?hash='+t['hash'])):
    if not tr['url'].startswith(('http','udp')):continue
    host=(url.urlsplit(tr['url']).hostname or '').lower();hosts.append(host)
-   site=next((d for d in sites if host==d or host.endswith('.'+d)),host)
+   site=cfg.site_de(host)
    msg=tr['msg'];site_dele=site_dele or site
    kind='Exclusão confirmada' if 'torrent has been deleted' in msg.lower() else 'Não registrado' if re.search('unregistered|not registered|not found|não registrado',msg,re.I) else 'Limite de conexões' if re.search(r'already have \d+ peers|limite de \d+ peers',msg,re.I) else 'Erro de anúncio' if tr['status'] in [4,5] else 'Arquivo ausente' if t['state']=='missingFiles' else 'Parado' if t['state'].startswith('stopped') else ''
    saiu.append((kind,site) if kind in ('Exclusão confirmada','Não registrado') else None)
@@ -108,7 +103,7 @@ def torrents():
   # Só conta como removido se nenhum dos trackers do torrent ainda o reconhece.
   if saiu and all(saiu) and t['state']!='missingFiles':
    kind,site=saiu[0]
-   if kind=='Exclusão confirmada' or agora-desde.get((site,t['name'],kind),agora)>=trocas.CERTEZA:removidos.append(dict(hash=t['hash'],title=t['name'],site=site,kind=kind))
+   if kind=='Exclusão confirmada' or agora-desde.get((site,t['name'],kind),agora)>=cfg.limite('certeza_h')*3600:removidos.append(dict(hash=t['hash'],title=t['name'],site=site,kind=kind))
   if talvez and hosts and t['hash'] not in fora:
    reseeds.append(dict(hash=t['hash'],title=t['name'],site=site_dele,arquivos=existem(q,t)))
   if regras and hosts and (provado or not seeds.sem_historico(t)):

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0f1419">
+<title>Entrar • Tracker Watch</title>
+<link rel="stylesheet" href="/style.css">
+<body class="so">
+<main class="porta">
+  <h1>Tracker Watch</h1>
+  <form id="ficha" class="ficha">
+    <div class="campo"><label for="senha">Senha do painel</label><input id="senha" type="password" autocomplete="current-password" required autofocus></div>
+    <p id="recado-entrar" role="alert"></p>
+    <button class="p" type="submit">Entrar</button>
+    <p class="fraco">Ela aparece no registro do primeiro início: <code>docker compose logs tracker-watch</code></p>
+  </form>
+</main>
+<script src="/entrar.js"></script>
+</html>
