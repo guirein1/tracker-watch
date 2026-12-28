@@ -94,7 +94,14 @@ with sync_playwright() as p:
     print(agir(action='cfg-conexao', app='qbittorrent', valores=dict(url='http://qbittorrent:8080', manual=True, usuario='admin', senha=senha_qbit, conteiner='qbittorrent'))['frase'])
     agir(action='cfg-tracker', valores=dict(nome='Site de Teste', endereco=SITE, sistema='auto', pedidos='nao', historico='nada'))
     agir(action='refresh')
-    ate('leitura do qBittorrent, do Radarr e do Sonarr sem erro', lambda: (s := estado())['qtime'] and not s['qerror'] and s['pending'].get('at') and not s['pending'].get('error'))
+    lido = lambda: (s := estado())['qtime'] and not s['qerror'] and s['pending'].get('at') and not s['pending'].get('error')
+    try:
+        ate('leitura do qBittorrent, do Radarr e do Sonarr sem erro', lido, 60)
+    except SystemExit:
+        s = estado()
+        print('qBittorrent:', s['qerror'], '| Radarr e Sonarr:', s['pending'].get('error'), '| ciclo:', s['ciclo_erro'], '| ocupado:', s['busy'])
+        print(dentro('cd /app && setpriv --reuid=1234 --regid=1234 --clear-groups python3 -c "import data; print(len(data.torrents())); print(len(data.pending()))" 2>&1 || true'))
+        raise
     confere('torrent do site reconhecido como possível reseed', [r['site'] for r in estado()['reseeds']] == [SITE])
     agir(action='reseed', alvo=hash_)
     ate('arquivo conferido e semeando', lambda: '100% conferido, semeando' in (estado()['reseeds'] or [{}])[0].get('resultado', '') or any('semeando' in e.get('texto', '') for e in estado()['eventos']), 90)
