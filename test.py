@@ -1,5 +1,5 @@
 import cenario_de_teste
-import re,server as s, tempfile, data,unittest,leitura,seeds,pedidos,avisos,json,time,io,trocas,os,shutil,hashlib,urllib.error
+import re,server as s, tempfile, data,unittest,leitura,seeds,pedidos,avisos,json,time,io,trocas,os,posixpath,shutil,hashlib,urllib.error
 from urllib.parse import parse_qs
 from unittest.mock import patch
 from pathlib import Path
@@ -174,12 +174,12 @@ class Seeds(unittest.TestCase):
   with tempfile.TemporaryDirectory() as d:
    d=Path(d);(d/'ok').write_bytes(b'12345');(d/'curto').write_bytes(b'1')
    f=lambda n:[dict(name=n,size=5,priority=1)]
-   t=lambda h,n:dict(hash=h,state='missingFiles',content_path=str(d/n),save_path=str(d),files=f(n))
+   t=lambda h,n:dict(hash=h,state='missingFiles',content_path=(d/n).as_posix(),save_path=d.as_posix(),files=f(n))
    q=FakeQ([t('a','ok'),t('b','curto'),t('c','ok'),t('d','nao')],{})
    def grava(h,p):(d/(h+'.fastresume')).write_bytes(b'd6:pieces%d:%se'%(len(p),p));(d/(h+'.torrent')).write_bytes(b'd4:infod6:pieces200:'+b'x'*200+b'ee')
    for h in 'abd':grava(h,b'\xff\xc0')
    grava('c',b'\xff\x80')
-   with patch.object(seeds.time,'sleep'):self.assertEqual(seeds.retomar_disco(q,str(d),d),(1,3))
+   with patch.object(seeds.time,'sleep'):self.assertEqual(seeds.retomar_disco(q,d.as_posix(),d),(1,3))
    self.assertEqual(q.pedidos,[('start',['a'])])
  def test_disco_trocado(self):
   with tempfile.TemporaryDirectory() as d,patch.object(seeds.os.path,'ismount',return_value=True):
@@ -384,10 +384,14 @@ class Reseed(unittest.TestCase):
   self.assertTrue(seeds.confirmado('Filme.Teste.2.2003.DTS.mkv',['Filme Teste 2 2003 DTS 1080p H&R']));self.assertFalse(seeds.confirmado('Filme.Teste.2.2003.DTS.mkv',['Outro filme']))
 class Trocas(unittest.TestCase):
  """Arquivos de verdade e um qBittorrent de mentira."""
+ @classmethod
+ def setUpClass(cls):
+  if not os.path.isdir('/tmp'):os.mkdir('/tmp');cls.addClassCleanup(os.rmdir,'/tmp')  # no Windows é a raiz da unidade atual
  def setUp(self):
-  self.recusa=0;self.d=tempfile.mkdtemp(dir='/tmp');self.ap=[];self.ts={};self.fs={};self.msg={}
+  self.recusa=0;self.d='/tmp/'+os.path.basename(tempfile.mkdtemp(dir='/tmp'));self.ap=[];self.ts={};self.fs={};self.msg={}
   for p in (patch.object(trocas,'GRANDE',1000),patch.dict(config.dados()['pastas'],discos='/tmp/')):p.start();self.addCleanup(p.stop)
-  p=patch.object(trocas.os.path,'ismount',lambda x:True);p.start();self.addCleanup(p.stop)
+  # O app trata os caminhos do qBittorrent como caminhos do Linux. No Linux, join e normpath já são estes.
+  for n,f in (('ismount',lambda x:True),('join',posixpath.join),('normpath',posixpath.normpath)):p=patch.object(trocas.os.path,n,f);p.start();self.addCleanup(p.stop)
   self.addCleanup(shutil.rmtree,self.d)
  def por(self,h,nome,arqs,completo=True,msg='Torrent has been deleted'):
   pasta=self.d+'/Downloads/'+h

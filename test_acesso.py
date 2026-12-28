@@ -32,7 +32,8 @@ class Acesso(unittest.TestCase):
         self.assertGreaterEqual(len(self.senha), 16)
         self.assertIsNone(acesso.preparar())
         self.assertNotIn(self.senha, (cfg.PASTA / 'acesso.json').read_text())
-        self.assertEqual((cfg.PASTA / 'acesso.json').stat().st_mode & 0o77, 0)
+        if os.name == 'posix':    # o Windows não tem estas permissões
+            self.assertEqual((cfg.PASTA / 'acesso.json').stat().st_mode & 0o77, 0)
 
     def test_senha_escolhida(self):
         with patch.dict(os.environ, TRACKERWATCH_SENHA='curta'), self.assertRaises(SystemExit):

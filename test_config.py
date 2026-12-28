@@ -1,5 +1,5 @@
 """Configuração pela tela: migração, validação, segredos, regras de H&R e efeito no resto do app."""
-import http.server, json, sqlite3, stat, tempfile, threading, time, unittest
+import http.server, json, os, sqlite3, stat, tempfile, threading, time, unittest
 from pathlib import Path
 from unittest.mock import patch
 
@@ -46,7 +46,8 @@ class Migracao(Config):
 
     def test_arquivo_nasce_uma_vez_e_so_para_o_dono(self):
         cfg.garantir_arquivo()
-        self.assertEqual(stat.S_IMODE((self.dir / 'config.json').stat().st_mode), 0o600)
+        if os.name == 'posix':    # o Windows não tem estas permissões
+            self.assertEqual(stat.S_IMODE((self.dir / 'config.json').stat().st_mode), 0o600)
         cfg.salvar_limites(dict(buscas_dia=7))
         cfg.garantir_arquivo()
         self.assertEqual(cfg.carregar()['limites']['buscas_dia'], 7)
@@ -224,7 +225,8 @@ class Conexoes(Config):
         self.assertFalse(cfg.conexao('radarr')['manual'])
         self.assertIn('Radarr 5', self.op('conexao', app='radarr', valores=dict(v, chave='chave-secreta-1'))['frase'])
         self.assertEqual((cfg.url('radarr'), cfg.chave('radarr')), (u, 'chave-secreta-1'))
-        self.assertEqual(stat.S_IMODE((self.dir / 'segredos.json').stat().st_mode), 0o600)
+        if os.name == 'posix':
+            self.assertEqual(stat.S_IMODE((self.dir / 'segredos.json').stat().st_mode), 0o600)
         tela = json.dumps([painel_config.para_tela(lambda *a, **k: [], s.read), s.state()])
         self.assertNotIn('chave-secreta', tela + (self.dir / 'config.json').read_text())
         self.op('conexao', app='radarr', valores=dict(url=u, manual=True, chave=''))
@@ -294,6 +296,7 @@ class Outros(Config):
         self.assertEqual([s.avisos.quieto(h) for h in (0, 1, 5, 6, 23)], [False, True, True, False, False])
         self.assertRaises(ValueError, self.op, 'avisos', valores=dict(v, servidor='https://x/?a=1'))
 
+    @unittest.skipIf(os.name == 'nt', 'a tela só aceita caminhos do Linux, começando com /')
     def test_pastas(self):
         base = self.dir / 'nova'
         v = dict(base=str(base), discos='/tmp', categoria='reaproveitados')
