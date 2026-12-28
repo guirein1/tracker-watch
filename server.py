@@ -325,7 +325,7 @@ def state():
   except Exception:falhas.append(nome);return padrao
  t=fonte('qBittorrent',lambda:read('torrents.json',{}),{});p=fonte('Radarr e Sonarr',lambda:read('pending.json',{}),{})
  agenda=fonte('Agenda',lambda:read('agenda.json',{}),{})
- info={s:dict(fonte(n,lambda:read(s+'.json',{'status':'Sem sessão'}),{'status':'Sem leitura'}),name=n,busy=s in active,agenda=agenda.get(s,{}) if cfg.legivel(s) else {},**{k:t[k] for k in ('endereco','sistema','ler')}) for s,n in sites.items() if (t:=cfg.tracker(s))}
+ info={s:dict(fonte(n,lambda:read(s+'.json',{'status':'Sem sessão'}),{'status':'Sem leitura'}),name=n,busy=s in active,agenda=agenda.get(s,{}) if cfg.legivel(s) else {},**{k:tr[k] for k in ('endereco','sistema','ler')}) for s,n in sites.items() if (tr:=cfg.tracker(s))}
  dados=t.get('data') or {}
  def reseed():
   norm=lambda s:re.sub('[^a-z0-9]','',s.lower())

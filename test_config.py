@@ -16,7 +16,8 @@ class Config(unittest.TestCase):
         self.addCleanup(t.cleanup)
         self.dir = Path(t.name)
         for p in (patch.object(cfg, 'PASTA', self.dir), patch.object(cfg, '_dados', None), patch.object(cfg, 'problema', ''), patch.object(data, 'HOME', self.dir), patch.object(s, 'HOME', self.dir),
-                  patch.object(s, 'active', {}), patch.object(s, 'acervo', dict(falhas=0, proxima=10**12)), patch.object(s, 'registro', leitura.Registro(self.dir / 'eventos.db'))):
+                  patch.object(s, 'active', {}), patch.object(s, 'acervo', dict(falhas=0, proxima=10**12)), patch.object(s, 'atualizar_acervo'), patch.object(s, 'cuidar_removidos'),
+                  patch.object(s, 'registro', leitura.Registro(self.dir / 'eventos.db'))):
             p.start()
             self.addCleanup(p.stop)
 
@@ -120,11 +121,16 @@ class Trackers(Config):
             self.op('tracker', site=x, valores=dict(cfg.tracker(x), ler=False))
         self.op('tracker', valores=dict(NOVO, sistema='outro'))
         s.save('novo.example.json', dict(status='Conectado'))
-        # Só interessa a escolha do site: as outras tarefas do ciclo rodariam em segundo plano.
-        with patch.object(s, 'portal') as portal, patch.dict(s.cuidado, quando=1000):
+        with patch.object(s, 'portal') as portal:
             s.passo(1000)
             portal.assert_not_called()
         self.assertRaises(ValueError, s.portal, 'novo.example', 'collect')
+
+    def test_leitura_do_qbittorrent_chega_a_tela(self):
+        aviso = dict(site='samaritano.cc', title='Filme Teste', kind='Parado', state='stoppedUP', volume='', desde=1)
+        s.save('torrents.json', dict(at=1234, data=dict(alerts=[aviso], volumes={}, hr=[dict(hash='a', title='Filme Teste', faltam=3600)])))
+        e = s.state()
+        self.assertEqual((e['qtime'], e['alerts'], len(e['hr'])), (1234, [aviso], 1))
 
     def test_login_descobre_o_sistema(self):
         class P:
