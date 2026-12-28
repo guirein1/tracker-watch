@@ -1,0 +1,24 @@
+name: Contar como foi o teste
+description: Instalou? Diga o que funcionou e o que não funcionou
+labels: [teste]
+body:
+  - type: checkboxes
+    id: passos
+    attributes:
+      label: O que funcionou?
+      options:
+        - label: Instalar e abrir o painel
+        - label: Conectar o Radarr, o Sonarr e o qBittorrent
+        - label: Entrar no site pela janela
+        - label: Ler as mensagens do site
+        - label: Mostrar o H&R certo
+  - type: dropdown
+    id: cloudflare
+    attributes:
+      label: O seu site tem verificação do Cloudflare?
+      options: ["Não", "Sim, e a janela passou", "Sim, e a janela não passou", "Não sei"]
+  - type: textarea
+    id: conte
+    attributes:
+      label: Conte como foi
+      description: Não precisa dizer qual é o site. Não cole nada pessoal.

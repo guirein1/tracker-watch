@@ -3,6 +3,7 @@
 set -eu
 cd "$(dirname "$0")"
 mkdir -p tmp/torrents
+chmod 777 tmp/torrents
 cd tmp
 openssl req -x509 -newkey rsa:2048 -nodes -days 5 -keyout ca.key -out ca.crt -subj '/CN=CA de teste' 2>/dev/null
 openssl req -newkey rsa:2048 -nodes -keyout site.key -out site.csr -subj '/CN=site-teste.example' 2>/dev/null

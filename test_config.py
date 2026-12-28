@@ -120,7 +120,8 @@ class Trackers(Config):
             self.op('tracker', site=x, valores=dict(cfg.tracker(x), ler=False))
         self.op('tracker', valores=dict(NOVO, sistema='outro'))
         s.save('novo.example.json', dict(status='Conectado'))
-        with patch.object(s, 'portal') as portal:
+        # Só interessa a escolha do site: as outras tarefas do ciclo rodariam em segundo plano.
+        with patch.object(s, 'portal') as portal, patch.dict(s.cuidado, quando=1000):
             s.passo(1000)
             portal.assert_not_called()
         self.assertRaises(ValueError, s.portal, 'novo.example', 'collect')

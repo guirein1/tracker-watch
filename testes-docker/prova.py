@@ -12,7 +12,10 @@ SITE = 'site-teste.example'
 
 
 def rodar(*a):
-    return subprocess.run([*COMPOSE, *a], capture_output=True, text=True, check=True).stdout
+    r = subprocess.run([*COMPOSE, *a], capture_output=True, text=True)
+    if r.returncode:
+        raise RuntimeError(f'{a[:4]}: {r.stdout[-500:]} {r.stderr[-500:]}')
+    return r.stdout
 
 
 def ate(o_que, func, limite=120):
