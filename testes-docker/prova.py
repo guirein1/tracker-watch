@@ -99,8 +99,8 @@ with sync_playwright() as p:
         ate('leitura do qBittorrent, do Radarr e do Sonarr sem erro', lido, 60)
     except SystemExit:
         s = estado()
-        print('qBittorrent:', s['qerror'], '| Radarr e Sonarr:', s['pending'].get('error'), '| ciclo:', s['ciclo_erro'], '| ocupado:', s['busy'])
-        print(dentro('cd /app && setpriv --reuid=1234 --regid=1234 --clear-groups python3 -c "import data; print(len(data.torrents())); print(len(data.pending()))" 2>&1 || true'))
+        print('estado:', json.dumps({k: s.get(k) for k in ('qtime', 'qerror', 'pending', 'ciclo', 'ciclo_erro', 'busy', 'falhas', 'eventos', 'agora')}, ensure_ascii=False))
+        print('arquivos:', dentro('ls -ln /config; head -c 300 /config/torrents.json; echo; head -c 300 /config/pending.json; date +%s'))
         raise
     confere('torrent do site reconhecido como possível reseed', [r['site'] for r in estado()['reseeds']] == [SITE])
     agir(action='reseed', alvo=hash_)

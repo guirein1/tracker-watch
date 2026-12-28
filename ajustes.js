@@ -245,7 +245,7 @@ async function montarRelatorio() {
 }
 const abaRelatorio = () => [titulo('trel', 'Relatar um problema'),
   ['nrel', 0, () => el('p', {class: 'mais'}, 'O relatório não traz títulos, nomes de tracker, endereços, usuário nem chaves. Nada é enviado sozinho: leia, copie e cole no chamado. O chamado é público e mostra a sua conta do GitHub.')],
-  ['brel', 0, () => el('div', {class: 'acoes'}, botao('Montar relatório', montarRelatorio, true), botao('Copiar', () => recado(relatorio && copiar(relatorio) ? 'Relatório copiado.' : 'Monte o relatório primeiro.')),
+  ['brel', 0, () => el('div', {class: 'acoes mais'}, botao('Montar relatório', montarRelatorio, true), botao('Copiar', () => recado(relatorio && copiar(relatorio) ? 'Relatório copiado.' : 'Monte o relatório primeiro.')),
     el('a', {href: 'https://github.com/guirein1/tracker-watch/issues/new/choose', target: '_blank', rel: 'noopener noreferrer'}, 'Abrir um chamado'))],
   ...(relatorio ? [['rel', relatorio, () => el('div', {class: 'lista'}, el('pre', {class: 'relatorio'}, relatorio))]] : [])];
 

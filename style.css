@@ -132,6 +132,7 @@ fieldset.campo>small{flex:1 1 100%;margin:0}
 .marca small{grid-column:2;margin-top:2px}
 .nota{color:var(--fraco)}
 .ficha>.acoes{margin-top:20px}
+.acoes>a{align-self:center}
 .acoes .esquerda{margin-right:auto}
 .remover{padding:0 18px 18px}.remover .campo{margin:12px 0}
 button.perigo{border-color:var(--verm);color:var(--verm)}

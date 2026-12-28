@@ -150,6 +150,10 @@ const aFazer = k => s.trocas.filter(p => !p.feito && p.acao === k);
 
 function decisoes() {
   const out = [], ir = (a, abrir) => () => { if (abrir) abertos.add(abrir); location.hash = a; };
+  // Primeiros passos de quem acabou de instalar.
+  const falta = s.qerror === 'SemChave' ? 'o qBittorrent, o Radarr e o Sonarr' : s.pending.error === 'SemChave' ? 'o Radarr e o Sonarr' : '';
+  if (falta) out.push(['inicio-conexoes', 'Conecte ' + falta, 'O app precisa do endereço e da chave ou senha de cada um.', [['Abrir Conexões', () => { aba = 'conexoes'; location.hash = 'ajustes'; }, 1]]]);
+  if (!Object.keys(s.sites).length) out.push(['inicio-trackers', 'Adicione o seu primeiro tracker', 'Depois é só entrar no site pela janela do app.', [['Abrir Trackers', () => { aba = 'trackers'; location.hash = 'ajustes'; }, 1]]]);
   for (const [site, d] of Object.entries(s.sites)) {
     const a = d.agenda || {}, entrar = () => agir('login', site);
     if (d.busy || !d.ler || d.sistema === 'outro') continue;
@@ -386,8 +390,8 @@ function desenhar() {
   const avisos = [];
   if (falhou) avisos.push('Sem contato com o painel. Os dados abaixo são da última leitura.');
   else if (s.ciclo && s.agora - s.ciclo > 180) avisos.push('As leituras automáticas pararam há ' + duracao(s.agora - s.ciclo) + '. Reinicie o app.');
-  if (s.qerror) avisos.push('Não consegui ler o qBittorrent. Mostro a última leitura e tento de novo sozinho.');
-  if (s.pending.error) avisos.push('Não consegui atualizar as pendências. Mostro a última leitura e tento de novo sozinho.');
+  if (s.qerror && s.qerror !== 'SemChave') avisos.push('Não consegui ler o qBittorrent. Mostro a última leitura e tento de novo sozinho.');
+  if (s.pending.error && !['SemChave', s.qerror && 'RuntimeError'].includes(s.pending.error)) avisos.push('Não consegui atualizar as pendências. Mostro a última leitura e tento de novo sozinho.');
   if (s.config_problema) avisos.push(s.config_problema);
   if (!s.regras) avisos.push('Não encontrei as regras de H&R (trackers.json). A contagem de seed está desligada.');
   if (s.falhas.length) avisos.push('Sem dados de: ' + s.falhas.join(', ') + '.');
