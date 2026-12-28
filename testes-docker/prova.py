@@ -151,7 +151,7 @@ with sync_playwright() as p:
     confere('banco do Prowlarr aberto só para leitura', 'Banco do Prowlarr: aberto' in rel)
 
     confere('arquivos do usuário certo', set(dentro('find /config -printf "%U:%G\\n"').split()) == {'1234:1234'})
-    confere('programa sem root', set(dentro("for p in /proc/[0-9]*; do tr '\\0' ' ' < $p/cmdline 2>/dev/null | grep -q '^python3 /app/server' && stat -c %u $p; done").split()) == {'1234'})
+    confere('programa sem root', set(dentro("for p in /proc/[0-9]*; do tr '\\0' ' ' < $p/cmdline 2>/dev/null | grep -q '^python3 /app/server' && stat -c %u $p; done; true").split()) == {'1234'})
     confere('Prowlarr não pode ser alterado', 'nao' in dentro('touch /programas/config/prowlarr/x 2>/dev/null && echo sim || echo nao'))
     confere('senhas fora do registro', senha_qbit not in rodar('logs', 'tracker-watch') and chaves['radarr'] not in rodar('logs', 'tracker-watch'))
 
