@@ -1,5 +1,5 @@
 """Usa o pacote como uma pessoa usaria: senha do registro, painel, conexões, login no site pela janela, leitura e reinício."""
-import hashlib, json, os, re, subprocess, sys, time, urllib.parse, urllib.request
+import base64, hashlib, json, os, re, subprocess, sys, time, urllib.parse, urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -116,7 +116,7 @@ with sync_playwright() as p:
     j.goto(URL + '/tela')
     j.locator('#tela canvas').wait_for()
     j.wait_for_timeout(12000)
-    j.screenshot(path=FOTOS / '3-janela.png')
+    j.screenshot(path=FOTOS / '3-janela.jpg', type='jpeg', quality=40)
 
     def digitar(t):
         j.fill('#texto', t); j.click('#colar button'); j.wait_for_timeout(1500)
@@ -125,18 +125,23 @@ with sync_playwright() as p:
     j.locator('#tela canvas').focus()
     j.keyboard.press('Tab')
     digitar('Senha-çã#1')
-    j.screenshot(path=FOTOS / '4-digitado.png')
+    j.screenshot(path=FOTOS / '4-digitado.jpg', type='jpeg', quality=40)
     j.locator('#tela canvas').focus()
     j.keyboard.press('Enter')
     j.wait_for_timeout(6000)
-    j.screenshot(path=FOTOS / '5-dentro-do-site.png')
+    j.screenshot(path=FOTOS / '5-dentro-do-site.jpg', type='jpeg', quality=40)
     # "Confirmar sessão" fica no alto, à direita, ao lado de "Recarregar".
     c = j.locator('#tela canvas').bounding_box()
     e = c['width'] / 1140
     j.mouse.click(c['x'] + 960 * e, c['y'] + 55 * e)
     j.wait_for_timeout(2500)
-    j.screenshot(path=FOTOS / '6-depois.png')
-    ate('sessão confirmada', lambda: ler_site().get('status') == 'Conectado', 30)
+    j.screenshot(path=FOTOS / '6-depois.jpg', type='jpeg', quality=40)
+    try:
+        ate('sessão confirmada', lambda: ler_site().get('status') == 'Conectado', 30)
+    except SystemExit:
+        for n in ('3-janela', '4-digitado', '5-dentro-do-site', '6-depois'):    # só o site de mentira aparece aqui
+            print('IMAGEM', n, base64.b64encode((FOTOS / (n + '.jpg')).read_bytes()).decode())
+        raise
     ate('mensagens lidas', lambda: any('Bem-vindo' in m['title'] for m in ler_site().get('messages', [])), 120)
     confere('sistema do site descoberto', ler_site()['sistema'] == 'unit3d')
     print('leitura:', ler_site().get('status'), ler_site().get('failed'))

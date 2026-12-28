@@ -29,6 +29,7 @@ class Site(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         d = urllib.parse.parse_qs(self.rfile.read(int(self.headers['Content-Length'])).decode())
         ok = d.get('u') == ['teste'] and d.get('p') == ['Senha-çã#1']
+        print('login', 'certo' if ok else 'errado', d.get('u'), d.get('p'), flush=True)
         self.pagina('', 303, [('Location', '/')] + ([('Set-Cookie', 'sessao=certa; Max-Age=864000; Path=/; Secure; HttpOnly')] if ok else []))
 
 
