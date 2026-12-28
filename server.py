@@ -1,9 +1,14 @@
 from data import *
-import leitura,seeds,pedidos,avisos,trocas
+import leitura,seeds,pedidos,avisos,trocas,painel_config,acesso,diagnostico
 import subprocess,secrets,http.server,sys,socketserver,gzip
-PORT=8796
-ENDERECO='http://'+config.NOME+'/'
-PEDIDOS=['capybarabr.com','samaritano.cc','amigos-share.club']
+PORT=int(os.environ.get('TRACKERWATCH_PORTA','8796'))
+ESCUTAR=os.environ.get('TRACKERWATCH_ESCUTAR','127.0.0.1')
+ENDERECO=os.environ.get('TRACKERWATCH_URL','')  # link que vai nos avisos do celular
+class AceitamPedidos:
+ """Trackers em que os pedidos estão ligados agora."""
+ __iter__=lambda self:iter(cfg.com_pedidos())
+ __contains__=lambda self,x:x in cfg.com_pedidos()
+PEDIDOS=AceitamPedidos()
 csrf=secrets.token_urlsafe(28)
 active={}  # site -> ação em andamento
 gate=threading.RLock()
@@ -17,13 +22,14 @@ def anotar(texto,site=''):
 def agendar(site,status):
  with gate:
   agenda=read('agenda.json',{});antes=agenda.get(site,{});agora=int(time.time())
-  agenda[site]=depois=leitura.proxima(antes,status,agora)
+  agenda[site]=depois=leitura.proxima(antes,status,agora,cfg.limite('leitura_min')*60)
   save('agenda.json',agenda)
  anotar(leitura.narrar(sites[site],antes,depois,agora),site)
 def portal(site,action,token=None):
  with gate:
   if site not in sites or site in active:raise ValueError('Site ocupado. Finalize a janela aberta ou aguarde a leitura.')
-  p=subprocess.Popen([sys.executable,str(HOME/'portal.py'),site,action]+([token] if token else []),cwd=HOME,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+  if action!='login' and not cfg.legivel(site):raise ValueError('A leitura deste site está desligada ou o app não sabe lê-lo.')
+  p=subprocess.Popen([sys.executable,str(cfg.CODIGO/'portal.py'),site,action]+([token] if token else []),cwd=cfg.CODIGO,stdout=subprocess.DEVNULL,stderr=None if cfg.DOCKER else subprocess.DEVNULL)  # no Docker, o motivo de uma falha da janela vai para o registro
   active[site]=action
   inicio=int(time.time())
  def wait():
@@ -43,6 +49,8 @@ def portal(site,action,token=None):
    elif action=='publicar':encerrar_publicacao(token)
    elif code and action!='formulario':anotar('A janela do '+sites[site]+' fechou com erro ou passou de 30 minutos',site)
    elif action=='login' and status=='Conectado':
+    if cfg.definir_sistema(site,read(site+'.json',{}).get('sistema')):
+     anotar(f'{sites[site]}: '+('reconheci o sistema do site' if cfg.legivel(site) else 'não conheço o sistema do site. Acompanho só pelo qBittorrent'),site)
     with gate:
      agenda=read('agenda.json',{});agenda[site]=dict(agenda.get(site,{}),proxima=0,ajuda='');save('agenda.json',agenda)
   finally:
@@ -53,12 +61,13 @@ def portal(site,action,token=None):
     try:portal(site,'collect')
     except ValueError:pass
  threading.Thread(target=wait,daemon=True).start()
-FORMULARIOS={'capybarabr.com':'https://capybarabr.com/requests/create','samaritano.cc':'https://samaritano.cc/requests/create','amigos-share.club':'https://amigos-share.club/pedidos'}
+def formularios():return {x:'https://'+t['endereco']+('/pedidos' if t['sistema']=='asc' else '/requests/create') for x in PEDIDOS if (t:=cfg.tracker(x))}
 def checks():
- """Conferências guardadas. As que ninguém aprovou saem depois de 90 dias."""
+ """Conferências guardadas. As que ninguém aprovou saem depois de 90 dias. As de um tracker removido ficam guardadas, fora da lista."""
+ conhecidos=set(sites)
  for f in HOME.glob('check-*.json'):
   v=read(f.name,{})
-  if not v:continue
+  if not v or v['site'] not in conhecidos:continue
   v.setdefault('criado',v['at'])
   if v.get('approved') or time.time()-v['criado']<pedidos.GUARDAR:yield v
   else:f.unlink(missing_ok=True)
@@ -80,7 +89,7 @@ def impedimento(site):
 def por_dia():
  n=read('ajustes.json',{}).get('por_dia');return n if isinstance(n,int) and 1<=n<=pedidos.MAXIMO_DIA else pedidos.PADRAO_DIA
 def pode_publicar_sozinho(site,todos,agora):
- return modos()['publicar']=='ligada' and not impedimento(site) and pedidos.feitos_hoje(todos,site,agora)<por_dia() and not pedidos.publicacao_travada(todos,site)
+ return modos()['publicar']=='ligada' and site in cfg.com_pedidos('sozinho') and not impedimento(site) and pedidos.feitos_hoje(todos,site,agora)<por_dia() and not pedidos.publicacao_travada(todos,site)
 def encerrar_publicacao(token):
  f='check-'+token+'.json';d=read(f,{})
  if not d:return
@@ -94,7 +103,7 @@ def novo_check(x,site,result,auto=False,**extra):
  name=pedidos.com_ano(x)
  if x['season']:name+=' • Temporada '+str(x['season'])+' • Faltam episódios '+', '.join(map(str,x['episodes']))
  ids=' • '.join(k.upper()+' '+str(x[k]) for k in ['imdb','tvdb','tmdb'] if x.get(k))
- pref='Preferência por áudio original e legendas PT-BR ou dual.' if x['app']=='sonarr' and x['profile'] in config.PERFIS_ORIGINAL else 'Preferência por dual áudio com PT-BR.'
+ t=cfg.dados()['titulos'];pref=t['texto_original' if x['app']=='sonarr' and x['profile'] in t['perfis_original'] else 'texto_padrao']
  # Uma conferência nova do mesmo item no mesmo site substitui a anterior. Cada site tem a sua.
  for c in checks():
   if c['item']['id']==x['id'] and c['site']==site and not c.get('approved'):(HOME/('check-'+c['token']+'.json')).unlink(missing_ok=True)
@@ -127,6 +136,9 @@ def despachar():
  """Inicia o próximo passo da fila em cada site livre. Um site parado não segura os outros. Pedidos feitos por você passam na frente."""
  with gate:
   for c in list(checks()):
+   if c['site'] not in PEDIDOS:
+    if c['result']==pedidos.FILA or c['result']==pedidos.LIVRE and c.get('publicar'):c.update(result=pedidos.RECUSADO,publicar=False,motivo='Os pedidos neste site foram desligados',at=int(time.time()));save('check-'+c['token']+'.json',c)
+    continue
    if c['result']==pedidos.LIVRE and c.get('publicar') and not c.get('approved') and not c.get('descartado') and c['site'] not in active:
     publicar_agora(c)
   fila=sorted((c for c in checks() if c['result']==pedidos.FILA),key=lambda c:(bool(c.get('auto')),c['at']))
@@ -169,7 +181,7 @@ def procurar_sozinho(agora):
  pend=read('pending.json',{})
  if pend.get('error'):return
  todos=list(checks())
- for site in PEDIDOS:
+ for site in cfg.com_pedidos('sozinho'):
   if read(site+'.json',{}).get('status') not in leitura.LIDO:continue
   publica=pode_publicar_sozinho(site,todos,agora);andando=any(c['site']==site and c['result'] in (pedidos.FILA,pedidos.BUSCANDO,pedidos.PUBLICANDO) for c in todos)
   if andando:continue
@@ -192,6 +204,7 @@ def blocked(x,site):
  return any(d.get('approved') and d['item']['id']==x['id'] and d['site']==site for d in checks())
 def operate(req):
  act=req['action'];site=req.get('site')
+ if act.startswith('cfg-'):return painel_config.operar(req,sys.modules[__name__])
  if act=='refresh':
   threading.Thread(target=atualizar_acervo,daemon=True).start();return
  if act=='automacao':
@@ -312,8 +325,7 @@ def state():
   except Exception:falhas.append(nome);return padrao
  t=fonte('qBittorrent',lambda:read('torrents.json',{}),{});p=fonte('Radarr e Sonarr',lambda:read('pending.json',{}),{})
  agenda=fonte('Agenda',lambda:read('agenda.json',{}),{})
- info={s:dict(fonte(n,lambda:read(s+'.json',{'status':'Sem sessão'}),{'status':'Sem leitura'}),name=n,busy=s in active,agenda=agenda.get(s,{})) for s,n in sites.items()}
- log=fonte('Registro do hnr-guard',lambda:[l for l in ultimas(BASE/'hnr-guard/hnr-guard.log',8) if 'Protegidos agora' in l][-1:] if (BASE/'hnr-guard/hnr-guard.log').exists() else [],[])
+ info={s:dict(fonte(n,lambda:read(s+'.json',{'status':'Sem sessão'}),{'status':'Sem leitura'}),name=n,busy=s in active,agenda=agenda.get(s,{}) if cfg.legivel(s) else {},**{k:t[k] for k in ('endereco','sistema','ler')}) for s,n in sites.items() if (t:=cfg.tracker(s))}
  dados=t.get('data') or {}
  def reseed():
   norm=lambda s:re.sub('[^a-z0-9]','',s.lower())
@@ -332,63 +344,88 @@ def state():
    i=read('formulario-'+x+'.json',{})
    saida[x]=dict({k:i.get(k) for k in ('at','custo','saldo','abertos','limite_texto','erro','tipos')},limite=limite_de(x),meu_limite=a.get(x),impede=impedimento(x),hoje=pedidos.feitos_hoje(todos,x,agora),travado=pedidos.publicacao_travada(todos,x),lendo=active.get(x)=='formulario')
   return saida
- return dict(sites=info,pending=p,alerts=dados.get('alerts',[]),volumes=dados.get('volumes',{}),qtime=t.get('at'),qerror=t.get('error'),guard=log,checks=fonte('Aprovações',lambda:sorted((c for c in checks() if not c.get('descartado')),key=lambda x:-x['at'])[:200],[]),busy=busy.locked(),
-  falhas=falhas,eventos=sorted(fonte('Histórico',lambda:registro.recentes() if registro else [],[])+fonte('Histórico dos outros programas',externos,[]),key=lambda e:-e['quando'])[:40],agora=int(time.time()),ciclo=vida['ciclo'],ciclo_erro=vida['erro'],pedidos=PEDIDOS,
-  hr=[{k:v for k,v in d.items() if k!='hash'} for d in dados.get('hr',[])],regras=dados.get('regras',True),parados=len(dados.get('parados',[])),reseeds=fonte('Reseeds',lista_reseeds,[]),conferindo=vida.get('conferindo',''),discos=vida['discos'],mao=vida['mao'],modos=fonte('Ajustes',modos,{}),avisos=fonte('Avisos',lambda:{k:read('ajustes.json',{}).get(k) for k in ('avisos','resumo','topico')},{}),formularios=FORMULARIOS,trocas=trocados,trocando=troca.locked(),trocando_em=vida.get('trocando',''),troca_fim=vida.get('troca_fim'),custos=fonte('Custos',custos,{}),por_dia=fonte('Ajustes',por_dia,1),busca_travada=fonte('Buscas',buscas_travadas,[]))
+ return dict(sites=info,pending=p,alerts=dados.get('alerts',[]),volumes=dados.get('volumes',{}),qtime=t.get('at'),qerror=t.get('error'),checks=fonte('Aprovações',lambda:sorted((c for c in checks() if not c.get('descartado')),key=lambda x:-x['at'])[:200],[]),busy=busy.locked(),
+  falhas=falhas,eventos=sorted(fonte('Histórico',lambda:registro.recentes() if registro else [],[]),key=lambda e:-e['quando'])[:40],agora=int(time.time()),ciclo=vida['ciclo'],ciclo_erro=vida['erro'],pedidos=list(PEDIDOS),config_problema=cfg.problema,tela=acesso.TEM_TELA,docker=cfg.DOCKER,versao=cfg.VERSAO,
+  hr=[{k:v for k,v in d.items() if k!='hash'} for d in dados.get('hr',[])],regras=dados.get('regras',True),parados=len(dados.get('parados',[])),reseeds=fonte('Reseeds',lista_reseeds,[]),conferindo=vida.get('conferindo',''),discos=vida['discos'],mao=vida['mao'],modos=fonte('Ajustes',modos,{}),avisos=fonte('Avisos',lambda:{k:read('ajustes.json',{}).get(k) for k in ('avisos','resumo','topico')},{}),formularios=formularios(),trocas=trocados,trocando=troca.locked(),trocando_em=vida.get('trocando',''),troca_fim=vida.get('troca_fim'),custos=fonte('Custos',custos,{}),por_dia=fonte('Ajustes',por_dia,1),busca_travada=fonte('Buscas',buscas_travadas,[]))
 def capa(app,local):
  """Pôster que o Radarr ou o Sonarr já tem, guardado em disco. A chave de API não sai daqui."""
  if not any(x['app']==app and x['local']==int(local) for x in read('pending.json',{}).get('data',[])):return
  f=HOME/'capas'/f'{app}-{int(local)}.jpg'
  if not f.exists():
-  port={'sonarr':8989,'radarr':7878}[app]
-  key=et.parse(CFG/app/'config.xml').findtext('ApiKey')
-  r=requests.get(f'http://127.0.0.1:{port}/api/v3/mediacover/{int(local)}/poster-250.jpg',headers={'X-Api-Key':key},timeout=15)
+  r=requests.get(f'{cfg.url(app)}/api/v3/mediacover/{int(local)}/poster-250.jpg',headers={'X-Api-Key':cfg.chave(app)},timeout=15)
   if r.status_code!=200 or not r.content.startswith(b'\xff\xd8'):return
   f.parent.mkdir(exist_ok=True)
   tmp=f.with_suffix(f'.{secrets.token_hex(4)}.tmp');tmp.write_bytes(r.content);tmp.replace(f)
  return f.read_bytes()
 class Handler(http.server.BaseHTTPRequestHandler):
+ timeout=60  # uma conexão parada não segura uma linha de execução para sempre
+ def entrar(self):
+  if not self.valid() or self.headers.get('Origin') not in self.origens():return self.reply({},status=403)
+  try:
+   n=int(self.headers.get('Content-Length',0))
+   if not 0<n<2048:raise ValueError('Tamanho inválido')
+   ficha=acesso.entrar(json.loads(self.rfile.read(n)).get('senha'))
+  except (ValueError,AttributeError) as e:return self.reply({'error':str(e)[:140] if type(e) is ValueError else 'Pedido inválido.'},status=401)
+  self.reply({'ok':True},extra=[('Set-Cookie',acesso.biscoito(ficha,self.headers['Origin'].startswith('https://')))])
  def log_message(self,*a):pass
- def reply(self,b,kind='application/json',status=200):
+ def reply(self,b,kind='application/json',status=200,extra=()):
   if kind=='application/json':b=json.dumps(b).encode()
   zipar=len(b)>2048 and kind!='image/jpeg' and 'gzip' in self.headers.get('Accept-Encoding','')
   if zipar:b=gzip.compress(b,5)
   self.send_response(status);self.send_header('Content-Type',kind if kind=='image/jpeg' else kind+'; charset=utf-8');self.send_header('Cache-Control','private, max-age=604800' if kind=='image/jpeg' else 'no-store');self.send_header('Content-Length',str(len(b)))
   if zipar:self.send_header('Content-Encoding','gzip')
-  self.send_header('Content-Security-Policy',"default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'")
+  for k,v in extra:self.send_header(k,v)
+  self.send_header('Content-Security-Policy',"default-src 'self'; img-src 'self' data: blob:; connect-src 'self' ws: wss:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'")
   self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.wfile.write(b)
  def valid(self):
-  hosts=[config.NOME] if isinstance(self.server,socketserver.UnixStreamServer) else ['localhost:'+str(PORT),'127.0.0.1:'+str(PORT)]
-  return self.headers.get('Host') in hosts and (self.headers.get('Sec-Fetch-Site') in (None,'same-origin','none') or self.path=='/' and self.command=='GET')
+  return self.headers.get('Host') and (self.headers.get('Sec-Fetch-Site') in (None,'same-origin','none') or self.path in ('/','/tela') and self.command=='GET')
  def origens(self):
-  # Pela rede, o Caddy atende em HTTP e HTTPS. Direto na porta local, só HTTP.
-  return ['http://'+self.headers['Host']]+(['https://'+self.headers['Host']] if isinstance(self.server,socketserver.UnixStreamServer) else [])
+  # HTTPS quando há um proxy na frente.
+  return ['http://'+self.headers['Host'],'https://'+self.headers['Host']]
  def do_GET(self):
   if not self.valid():return self.reply({},status=403)
+  if self.path=='/saude':return self.reply({'ok':True})
+  if self.path=='/style.css':return self.reply((cfg.CODIGO/'style.css').read_bytes(),'text/css')
+  if self.path=='/entrar.js':return self.reply((cfg.CODIGO/'entrar.js').read_bytes(),'text/javascript')
+  if not acesso.dentro(self.headers.get('Cookie')):
+   return self.reply((cfg.CODIGO/'entrar.html').read_bytes(),'text/html') if self.path in ('/','/tela') else self.reply({'error':'Entre de novo no painel.'},status=401)
+  if self.path=='/tela/ws':
+   self.close_connection=True
+   return acesso.tunel(self) if self.headers.get('Origin') in self.origens() else self.reply({},status=403)
+  if self.path.startswith('/novnc/'):
+   b=acesso.novnc(self.path)
+   return self.reply(b,'text/javascript') if b else self.reply({},status=404)
+  if self.path=='/diagnostico':
+   try:return self.reply(diagnostico.montar(sys.modules[__name__]).encode(),'text/plain')
+   except Exception as e:return self.reply(('Não consegui montar o relatório: '+type(e).__name__).encode(),'text/plain')
   if self.path=='/state':
    try:return self.reply(state())
    except Exception:return self.reply({'error':'Falha ao montar o painel'},status=500)
+  if self.path=='/config':
+   try:return self.reply(painel_config.para_tela(api,read))
+   except Exception:return self.reply({'error':'Falha ao montar a configuração'},status=500)
   m=re.fullmatch('/capa/(radarr|sonarr)/([0-9]{1,9})',self.path)
   if m:
    try:img=capa(*m.groups())
    except Exception:img=None
    return self.reply(img,'image/jpeg') if img else self.reply({},status=404)
-  files={'/':('index.html','text/html'),'/ui.js':('ui.js','text/javascript'),'/style.css':('style.css','text/css')}
+  files={'/':('index.html','text/html'),'/ui.js':('ui.js','text/javascript'),'/tela':('tela.html','text/html'),'/tela.js':('tela.js','text/javascript'),'/ajustes.js':('ajustes.js','text/javascript'),'/style.css':('style.css','text/css')}
   if self.path not in files:return self.reply({},status=404)
-  f,m=files[self.path];self.reply((HOME/f).read_bytes().replace(b'__TOKEN__',csrf.encode()),m)
+  f,m=files[self.path];self.reply((cfg.CODIGO/f).read_bytes().replace(b'__TOKEN__',csrf.encode()),m)
  def do_POST(self):
-  if self.path!='/action' or not self.valid() or self.headers.get('Origin') not in self.origens() or self.headers.get('X-Review')!=csrf:return self.reply({},status=403)
+  if self.path=='/entrar':return self.entrar()
+  if self.path!='/action' or not self.valid() or not acesso.dentro(self.headers.get('Cookie')) or self.headers.get('Origin') not in self.origens() or self.headers.get('X-Review')!=csrf:return self.reply({},status=403)
   try:
    n=int(self.headers.get('Content-Length',0))
-   if not 0<n<4096:raise ValueError('Tamanho inválido')
-   operate(json.loads(self.rfile.read(n)));self.reply({'ok':True})
-  except ValueError as e:self.reply({'error':str(e)[:140]},status=409)
+   if not 0<n<16384:raise ValueError('Tamanho inválido')
+   r=operate(json.loads(self.rfile.read(n)));self.reply(dict(r or {},ok=True))
+  except ValueError as e:self.reply({'error':str(e)[:220]},status=409)
   except Exception:self.reply({'error':'Não consegui confirmar os dados. Ação bloqueada.'},status=503)
 # ---------- seeds: observa, propõe e, se a automação estiver ligada, executa
 mao=threading.Lock()
 observado={}
 tentativas={}
-BT=CFG/'qbittorrent/qBittorrent/BT_backup'
+def pasta_bt():return cfg.pasta_config()/'qbittorrent/qBittorrent/BT_backup'
 # Nada age sozinho até você ligar em Ajustes.
 PADRAO=dict({n:'observar' for n in seeds.AUTOMACOES},busca='desligada',publicar='desligada',juntar='observar',apagar='observar',soltar='observar')
 def modos():
@@ -421,7 +458,7 @@ def executar(alvo,pedido=False):
     else:
      anotar('Reiniciei o qBittorrent para ele enxergar o disco '+alvo);q=seeds.reiniciar_qbit(qlist)
      if not seeds.container_ve(alvo):raise RuntimeError('o qBittorrent ainda não enxerga o disco')
-    ok,ruim=seeds.retomar_disco(q,alvo,BT)
+    ok,ruim=seeds.retomar_disco(q,alvo,pasta_bt())
     texto=f'Disco {alvo} voltou: {n_torrents(ok)} retomados'
    anotar(texto+(f'. {n_torrents(ruim)} para você conferir' if ruim else ''))
   except Exception as e:
@@ -446,7 +483,7 @@ def conferir_reseeds(alvo):
    for i,r in enumerate(fila,1):
     vida['conferindo']=f'{i} de {len(fila)}: '+r['title']
     # Um torrent com problema não interrompe os outros, e o motivo fica no histórico.
-    try:ok,texto=seeds.conferir_e_semear(q,r['hash'],BT)
+    try:ok,texto=seeds.conferir_e_semear(q,r['hash'],pasta_bt())
     except Exception as e:texto='Não consegui conferir: '+trocas.explicar(e)
     else:save('reseeds.json',dict(read('reseeds.json',{}),**{r['hash']:dict(at=int(time.time()),texto=texto)}))
     anotar(r['title']+': '+texto[0].lower()+texto[1:],r['site'])
@@ -480,24 +517,16 @@ def cuidar(agora):
  elif m['parados']=='ligada':
   if not vida['mao'] and pode('parados'):executar('parados')
  elif m['parados']=='observar':observar('parados',sorted(parados),f'retomaria {n_torrents(len(parados))} com H&R pendente ou pedido de reseed')
-def externos():
- """O que dois scripts opcionais (reseed e proteção de H&R), fora deste repositório, fizeram."""
- saida=[]
- def linhas(arquivo,padrao,formato,escrever):
-  if not arquivo.exists():return
-  for l in ultimas(arquivo,60):
-   m=re.match(padrao,l)
-   if m:saida.append(dict(quando=int(time.mktime(time.strptime(m[1],formato))),texto=escrever(m),site=''))
- linhas(BASE/'tracker-watch/alertas.log',r'(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) \[(.+?)\] ((voltou a semear|falhou ao adicionar|H&R subiu).*)','%Y-%m-%d %H:%M:%S',lambda m:m[2]+': '+m[3])
- linhas(BASE/'hnr-guard/hnr-guard.log',r'(\d{4}-\d\d-\d\d \d\d:\d\d) (Radarr|Sonarr) (protege|libera): (.*)','%Y-%m-%d %H:%M',lambda m:('Protegido contra troca de arquivo: ' if m[3]=='protege' else 'H&R cumprido, trocas liberadas: ')+m[4])
- return saida
 # ---------- torrents removidos pelos sites: ver trocas.py
 troca=threading.Lock()
 visto_em=dict(at=0)
 def cliente_do_site(site):
- if site not in trocas.API:return None
+ t=cfg.tracker(site)
+ if not t or t['sistema']!='unit3d':return None
  c=trocas.chave(site)
- if not c:raise trocas.Recusado('o Prowlarr não tem a chave deste site')
+ if not c:
+  if not t['prowlarr']:return None
+  raise trocas.Recusado('o Prowlarr não tem a chave deste site')
  return trocas.Site(requests,site,*c)
 def bibliotecas():return [r['path'] for a in ('radarr','sonarr') for r in api(a,'rootfolder')]
 def frase_troca(p):return {'juntar':'trocaria '+p['title']+' por '+p.get('novo',{}).get('nome','')+', reaproveitando os arquivos','apagar':'apagaria '+p['title']+', que não terminou de baixar','soltar':'tiraria '+p['title']+' do qBittorrent, mantendo os arquivos'}[p['acao']]
@@ -597,7 +626,7 @@ def passo(agora):
   if 'collect' in active.values():return
   agenda=read('agenda.json',{})
   for site in sites:
-   if site in active or not (HOME/(site+'.json')).exists():continue
+   if site in active or not cfg.legivel(site) or not (HOME/(site+'.json')).exists():continue
    quando=agenda.get(site,{}).get('proxima',0)
    if quando is not None and agora>=quando:portal(site,'collect');return
 def avisar(agora):
@@ -606,7 +635,7 @@ def avisar(agora):
  e=state();h=time.localtime(agora);hoje=time.strftime('%Y-%m-%d',h);m=read('avisados.json',{})
  frases,m['itens']=avisos.decidir(avisos.pendencias(e),m.get('itens',{}),agora,h.tm_hour)
  textos=[' '.join(frases)] if frases else []
- if a.get('resumo') and avisos.RESUMO_AS<=h.tm_hour<avisos.RESUMO_AS+3 and m.get('resumo')!=hoje:
+ if a.get('resumo') and cfg.aviso('resumo_as')<=h.tm_hour<cfg.aviso('resumo_as')+3 and m.get('resumo')!=hoje:
   textos.append('Resumo do dia: '+avisos.resumo(e));m['resumo']=hoje
  for t in textos:avisos.enviar(requests,a['topico'],t,ENDERECO)
  save('avisados.json',m)  # só depois de enviar: se falhar, tenta na próxima volta
@@ -638,12 +667,9 @@ def loop():
 if __name__=='__main__':
  try:registro=leitura.Registro(HOME/'eventos.db')
  except Exception:registro=None
- class Proxy(socketserver.ThreadingMixIn,socketserver.UnixStreamServer):
-  daemon_threads=True
- sock=CFG/'caddy/config/trackerwatch.sock'
- if sock.parent.is_dir():  # só com o Caddy nesta pasta; ele é quem pede a senha na rede
-  if sock.is_socket():sock.unlink()
-  proxy=Proxy(str(sock),Handler)
-  threading.Thread(target=proxy.serve_forever,daemon=True).start()
- svc=http.server.ThreadingHTTPServer(('127.0.0.1',PORT),Handler)
+ cfg.garantir_arquivo()
+ nova=acesso.preparar()
+ if nova:print('\nTracker Watch: a senha do painel é  '+nova+'\nEla só aparece agora. Para trocar, veja o README.\n',flush=True)
+ svc=http.server.ThreadingHTTPServer((ESCUTAR,PORT),Handler)
+ print(f'Tracker Watch {cfg.VERSAO} na porta {PORT}',flush=True)
  threading.Thread(target=loop,daemon=True).start();svc.serve_forever()

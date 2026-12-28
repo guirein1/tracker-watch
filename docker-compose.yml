@@ -1,0 +1,27 @@
+# Tracker Watch, versão de teste. Copie .env.example para .env, ajuste e rode: docker compose up -d
+services:
+  tracker-watch:
+    build: https://github.com/guirein1/tracker-watch.git#v0.1.0
+    image: tracker-watch:0.1.0
+    container_name: tracker-watch
+    restart: unless-stopped
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-America/Sao_Paulo}
+      TRACKERWATCH_DISCOS: ${TORRENTS_NO_QBITTORRENT:-/data}/
+    ports:
+      - "${ESCUTAR:-127.0.0.1}:${PORTA:-8796}:8796"
+    volumes:
+      - ./dados:/config
+      # O mesmo caminho que o qBittorrent vê, para o app achar os arquivos.
+      - ${TORRENTS:?Preencha TORRENTS no arquivo .env}:${TORRENTS_NO_QBITTORRENT:-/data}
+      # Opcionais, só leitura.
+      - ${QBITTORRENT_CONFIG:-./vazio}:/programas/config/qbittorrent:ro
+      - ${PROWLARR_CONFIG:-./vazio}:/programas/config/prowlarr:ro
+    extra_hosts:
+      # Para falar com programas que rodam neste computador: http://host.docker.internal:7878
+      - host.docker.internal:host-gateway
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]

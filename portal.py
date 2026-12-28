@@ -10,20 +10,20 @@ gi.require_version('WebKit2','4.1')
 from gi.repository import Gtk,WebKit2 as Web,GLib
 domain,action=sys.argv[1:3]
 assert domain in sites
-base='https://'+domain
+T=cfg.tracker(domain);endereco=T['endereco'];base='https://'+endereco
 private=HOME/'profiles'/domain
 private.mkdir(parents=True,exist_ok=True)
 manager=Web.WebsiteDataManager(base_data_directory=str(private/'data'),base_cache_directory=str(private/'cache'))
 manager.get_cookie_manager().set_persistent_storage(str(private/'login.sqlite'),Web.CookiePersistentStorage.SQLITE)
 ctx=Web.WebContext.new_with_website_data_manager(manager)
-ctx.set_sandbox_enabled(True)
+ctx.set_sandbox_enabled(os.environ.get('TRACKERWATCH_SANDBOX')!='0')
 view=Web.WebView.new_with_context(ctx)
 if action in ('buscar','formulario','publicar'):
  # Sem janela na tela, o navegador pode não desenhar quadros, e as páginas que esperam um quadro para mostrar campos ficam paradas.
  view.get_user_content_manager().add_script(Web.UserScript.new('window.requestAnimationFrame=f=>setTimeout(()=>f(performance.now()),16);window.cancelAnimationFrame=clearTimeout',Web.UserContentInjectedFrames.TOP_FRAME,Web.UserScriptInjectionTime.START,None,None))
 view.get_settings().set_hardware_acceleration_policy(Web.HardwareAccelerationPolicy.NEVER)
 win=Gtk.Window(title='Tracker Watch • '+sites[domain])
-if action in ('buscar','formulario','publicar') or action=='collect' and domain=='amigos-share.club':win=Gtk.OffscreenWindow()
+if action in ('buscar','formulario','publicar') or action=='collect' and T['sistema']=='asc':win=Gtk.OffscreenWindow()
 win.set_default_size(1100,800)
 v=Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
 bar=Gtk.Box(spacing=8);v.pack_start(bar,False,False,6)
@@ -34,11 +34,11 @@ def button(title,cb):
  b=Gtk.Button(label=title);b.connect('clicked',lambda *_:cb());bar.pack_end(b,False,False,3);return b
 def same(link):
  u=url.urlsplit(link)
- return u.scheme=='https' and u.netloc==domain
+ return u.scheme=='https' and u.netloc==endereco
 def nav(_,decision,t):
  if t==Web.PolicyDecisionType.NAVIGATION_ACTION and not same(decision.get_navigation_action().get_request().get_uri()):
   link=decision.get_navigation_action().get_request().get_uri()
-  if domain=='capybarabr.com' and (link in ('about:blank','about:srcdoc') or link.startswith(('https://challenges.cloudflare.com/','https://hagen.challenges.cloudflare.com/','blob:https://challenges.cloudflare.com/'))):
+  if T['cloudflare'] and (link in ('about:blank','about:srcdoc') or link.startswith(('https://challenges.cloudflare.com/','https://hagen.challenges.cloudflare.com/','blob:https://challenges.cloudflare.com/'))):
    return False
   decision.ignore();return True
  return False
@@ -60,8 +60,8 @@ def after_load(fn):
 def visit(path,fn):
  after_load(fn);view.load_uri(base+path)
 sitefile=domain+'.json'
-unit=domain in ('samaritano.cc','capybarabr.com')
-asc=domain=='amigos-share.club'
+unit=T['sistema']=='unit3d'
+asc=T['sistema']=='asc'
 def state(status,**kw):
  d=read(sitefile,{})
  d.update(status=status,checked=int(time.time()),**kw);save(sitefile,d)
@@ -70,11 +70,12 @@ def auth(cb):
  let u=links.find(p=>/^\\/users\\/[^/]+\\/(notifications|conversations)$/.test(p));
  let logged=!!u||links.some(x=>['/mailbox','/mensagens','/logout'].includes(x))||!!document.querySelector('form[action$="/logout"]')
  let senha=!!document.querySelector('input[type=password]');
- return {logged:logged&&!senha,senha,prefix:u?u.split('/').slice(0,3).join('/'):''}""",cb)
+ let sistema=u?'unit3d':links.includes('/mensagens')?'asc':links.includes('/mailbox')?'caixa':'';
+ return {logged:logged&&!senha,senha,sistema,prefix:u?u.split('/').slice(0,3).join('/'):''}""",cb)
 def login():
  def checked(d):
   if d and d['logged']:
-   state('Conectado',prefix=d['prefix']);win.destroy()
+   state('Conectado',prefix=d['prefix'],sistema=d['sistema']);win.destroy()
   else:label.set_text('Não consegui confirmar a sessão. Volte à página inicial após entrar.')
  label.set_text('Entre no site, marque Lembrar se disponível e clique em Confirmar sessão.')
  def failed(*args):
@@ -94,9 +95,9 @@ def collect():
   p=result['prefix'] or d.get('prefix')
   if unit and not p:state('Perfil indisponível');Gtk.main_quit();return
   jobs=[('Mensagens',p+'/conversations'),('Notificações',p+'/notifications?perPage=50'),('Pré-avisos',p+'/torrents?prewarn=include&perPage=100'),('Risco',p+'/torrents?unsatisfied=include&active=exclude&perPage=100')] if unit else ([('Mensagens','/mensagens'),('Notificações','/mensagens'),('H&R','/atividade?aba=hit-and-run')] if asc else [('Mensagens','/mailbox'),('H&R','/hnr')])
-  if domain=='capybarabr.com':
+  if T['historico']=='tudo':
    jobs=[(typ if typ not in ('Pré-avisos','Risco') else 'Histórico de seed',path) for typ,path in jobs]
-  if domain=='samaritano.cc':
+  if T['historico']=='preavisos':
    jobs=[('Histórico de pré-avisos' if typ=='Pré-avisos' else typ,path) for typ,path in jobs]
   messages=[];fail=[]
   def step():
@@ -126,7 +127,7 @@ def collect():
     step()
    visit(path,extract)
   step()
- visit('/',lambda:GLib.timeout_add(12000,lambda:(auth(auth_done),False)[1]) if domain=='capybarabr.com' else auth(auth_done))
+ visit('/',lambda:GLib.timeout_add(12000,lambda:(auth(auth_done),False)[1]) if T['cloudflare'] else auth(auth_done))
 # Só links de pedidos contam como linha: "Adicionar pedido" e o aviso de lista vazia não são pedidos.
 JS_LISTA="""let text=document.body.innerText,l=new Map();
    for(const a of document.querySelectorAll('a[href*="/pedidos/"],a[href*="/requests/"]')){
@@ -174,7 +175,7 @@ def buscar():
   else:
    falta.pop(0)
    procurar() if falta else fim(r)
- win.show_all();visit('/',lambda:GLib.timeout_add(12000,lambda:(auth(entrou),False)[1]) if domain=='capybarabr.com' else auth(entrou))
+ win.show_all();visit('/',lambda:GLib.timeout_add(12000,lambda:(auth(entrou),False)[1]) if T['cloudflare'] else auth(entrou))
 JS_FORMULARIO="""if(document.querySelector('input[type=password]'))return null;
  let rotulo=e=>((e.labels&&e.labels[0]||e.closest('p,div,label')||{}).innerText||'').trim().replace(/\\s+/g,' ').slice(0,120);
  let atributos=e=>Object.fromEntries([...e.attributes].filter(a=>/^(wire:|x-model|name$|id$|type$|required$|min$|max$|step$|maxlength$|placeholder$|role$)/.test(a.name)).map(a=>[a.name,a.value.slice(0,120)]));
@@ -210,9 +211,13 @@ JS_ASC_FORM="""const D=DADOS;let f=(document.querySelector('select[name=category
  const por=(e,v)=>{let p=e.tagName==='TEXTAREA'?HTMLTextAreaElement:HTMLInputElement;Object.getOwnPropertyDescriptor(p.prototype,'value').set.call(e,v);e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}))};
 """
 JS_ASC_OBRA=JS_ASC_FORM+"if(!q('#work'))return {erro:'O campo da obra não apareceu'};q('#work').focus();por(q('#work'),D.obra);return {ok:1}"
-# Cada resultado traz uma linha "2008 · Drama · ... · 7 versões no site". Obra que o site ainda não tem pode vir só depois de "Buscar no TMDB".
+# Cada resultado traz uma linha "2008 · Drama · ... · 7 versões no site". Obra que o site ainda não tem vem do TMDB, numa linha com o link e o botão "Escolher"; às vezes só depois de "Buscar no TMDB".
 JS_ASC_ESCOLHER=JS_ASC_FORM+"""let w=q('#work');if(!w)return {erro:'O campo da obra sumiu antes da escolha'};
  const n=s=>(s||'').normalize('NFKD').toLowerCase().replace(/[^a-z0-9]/g,''),anoDe=e=>Number((e.innerText.match(/(?:^|[\\s(])((?:19|20)\\d\\d)(?=[\\s)·,]|$)/m)||[])[1]);
+ // Linha do TMDB: o link já traz o código da obra, então não precisa comparar nome nem ano.
+ let doTmdb=[...f.querySelectorAll('button')].filter(b=>b.offsetWidth&&!b.disabled&&/^escolher$/i.test(b.innerText.trim())).map(b=>{let e=b,a=[];while(e.parentElement&&e!==f&&!(a=[...e.querySelectorAll('a[href*="themoviedb.org/"]')]).length)e=e.parentElement;
+  let c=a.length===1&&a[0].href.match(/\\/(tv|movie)\\/(\\d+)/);return {b,e,tipo:c&&c[1],id:c&&c[2]}}).filter(r=>r.tipo===(D.filme?'movie':'tv'));
+ let certa=doTmdb.filter(r=>D.tmdb?r.id===String(D.tmdb):!D.por_nome&&doTmdb.length===1&&Math.abs(anoDe(r.e)-D.ano)<=1);
  let l=[...f.querySelectorAll('button,a,[role=button],[role=option],[role=radio],label,li')].filter(e=>e.offsetWidth&&e.innerText.length<400&&!/tmdb|trocar obra|criar/i.test(e.innerText)&&e.innerText.trim()&&anoDe(e)&&!e.contains(w));
  l=l.filter(e=>!l.some(o=>o!==e&&e.contains(o)));
  // Pelo código, basta o ano. Pelo nome, o ano tem de ser o mesmo; o título desempata, porque o site traduz alguns. O código da obra é conferido de novo depois.
@@ -220,13 +225,15 @@ JS_ASC_ESCOLHER=JS_ASC_FORM+"""let w=q('#work');if(!w)return {erro:'O campo da o
  if(D.por_nome){let mesmo=bons.filter(e=>D.nomes.includes(n(e.innerText.trim().split('\\n')[0].replace(/\\s*\\((19|20)\\d\\d\\)\\s*$/,''))));if(mesmo.length)bons=mesmo}
  let caixa=w;for(let i=0;i<4&&caixa.parentElement&&caixa.parentElement!==f;i++)caixa=caixa.parentElement;
  let html=caixa.outerHTML.replace(/ class="[^"]*"/g,'').slice(0,5000);
+ if(bons.length!==1&&certa.length===1){let t=certa[0].e.innerText;html=certa[0].e.outerHTML.slice(0,1500);certa[0].b.click();return {ok:1,html,texto:t.slice(0,300),do_tmdb:1}}
  if(bons.length!==1){let b=[...f.querySelectorAll('button')].find(b=>b.offsetWidth&&!b.disabled&&/buscar no tmdb/i.test(b.innerText));if(b&&!D.tentou){b.click();return {tmdb:1,html}}
-  return {nao:1,quantas:l.length,html}}
+  return {nao:1,quantas:l.length+doTmdb.length,html}}
  let t=bons[0].innerText,v=t.match(/(\\d+) vers(?:ão|ões) no site/i);
  if(D.nova&&!D.ensaio&&v&&Number(v[1]))return {existe:Number(v[1])};
  html=bons[0].outerHTML.slice(0,1500);bons[0].click();return {ok:1,html,texto:t.slice(0,300)}"""
 JS_ASC_TEMPORADA=JS_ASC_FORM+"""if(D.filme)return {ok:1};
- let l=temporadas(),t=l.filter(t=>t.n===D.temporada);if(t.length!==1)return {erro:'A temporada '+D.temporada+' não aparece nesta obra do site',vistas:l.map(t=>t.t).slice(0,40)};
+ let l=temporadas();if(!l.length&&!D.ultima)return {calma:1};
+ let t=l.filter(t=>t.n===D.temporada);if(t.length!==1)return {erro:'A temporada '+D.temporada+' não aparece nesta obra do site',vistas:l.map(t=>t.t).slice(0,40)};
  if(t[0].b.disabled)return {erro:'O site não deixa pedir a temporada '+D.temporada,vistas:[t[0].t]};
  if(t[0].b.getAttribute('aria-checked')!=='true')t[0].b.click();return {ok:1,vistas:l.map(t=>t.t).slice(0,40)}"""
 JS_ASC_PREENCHER=JS_ASC_FORM+"let p=premio();if(!p)return {erro:'Não achei o campo da recompensa'};por(q('[name=description]'),D.texto);por(p,String(D.custo));return {ok:1}"
@@ -256,6 +263,7 @@ JS_ASC_CONTAR="""let b=[...document.querySelectorAll('main button')].find(b=>/^q
  return [...l].map(([link,nome])=>({link,nome}))"""
 # O que o formulário mostra depois do ensaio, para corrigir se algo não funcionar. Só nomes de campos e valores de teste.
 JS_FOTO="""return {rota:location.pathname,campos:[...document.querySelectorAll('main input,main select,main textarea,form[action*="requests"] input,form[action*="requests"] select')].filter(e=>e.name!=='_token').slice(0,120).map(e=>[e.name||e.id,e.type,e.offsetWidth>0,e.required,String(e.value).slice(0,40)])}"""
+JS_ASC_TRECHO="""let f=(document.querySelector('select[name=category_id]')||{}).form;if(!f)return '';let c=f.cloneNode(true);c.querySelectorAll('select[name=category_id],svg').forEach(e=>e.remove());return c.outerHTML.replace(/ class="[^"]*"/g,'').slice(0,9000)"""
 def espera(ms,fn):GLib.timeout_add(ms,lambda:(fn(),False)[1])
 def meus_asc(cb):
  visit('/pedidos',lambda:evaluate(JS_ASC_MEUS,lambda ok:espera(4000,lambda:evaluate(JS_ASC_CONTAR,cb)) if ok else cb(None)))
@@ -265,23 +273,31 @@ def montar_asc(dados,cb,vistos=None):
  def ou_erro(fn,ms):
   def r(x):
    if vistos is not None and x:vistos.append(x)
-   if not x or x.get('erro') or x.get('existe'):cb(x or dict(erro='Não consegui preencher o formulário'));return
+   if not x or x.get('erro'):falhou(x or dict(erro='Não consegui preencher o formulário'));return
+   if x.get('existe'):cb(x);return
+   if x.get('calma'):
+    # As temporadas de uma obra vinda do TMDB podem demorar a chegar.
+    dados['esperas']=dados.get('esperas',0)+1;dados['ultima']=dados['esperas']>=5;espera(2500,temporada);return
    if x.get('tmdb'):dados['tentou']=True;espera(9000,lambda:rodar(JS_ASC_ESCOLHER,ou_erro(fn,ms)));return
    if x.get('nao'):proxima_obra(x);return
    espera(ms,fn)
   return r
+ def falhou(x):
+  # Guarda o formulário como ficou, para corrigir a partir do que o site mostrou.
+  if x.get('html'):cb(x)
+  else:evaluate(JS_ASC_TRECHO,lambda h:cb(dict(x,html=h or '')))
  def categoria(ok):
   if not ok:cb(dict(erro='O formulário de pedido não abriu'));return
   espera(2500,proxima_obra)
  # Do mais exato ao menos exato: código do IMDb, link do TMDB, nome.
  obras=[(o,False) for o in (dados['imdb'],f"https://www.themoviedb.org/{'movie' if dados['filme'] else 'tv'}/{dados['tmdb']}" if dados['tmdb'] else '') if o]+[(n,True) for n in dados.get('titulos',[])[:1]]
  def proxima_obra(x=None):
-  if not obras:cb(dict(erro='Não achei a obra no site pelo IMDb, pelo TMDB nem pelo nome',html=(x or {}).get('html','')));return
+  if not obras:cb(dict(erro='O site não achou esta obra no cadastro dele nem no TMDB. Dá para pedir à mão, em "Não está no TMDB"',html=(x or {}).get('html','')));return
   dados['obra'],dados['por_nome']=obras.pop(0);dados['tentou']=False
   rodar(JS_ASC_OBRA,ou_erro(escolher,6000))
  escolher=lambda:rodar(JS_ASC_ESCOLHER,ou_erro(temporada,2500))
  temporada=lambda:rodar(JS_ASC_TEMPORADA,ou_erro(preencher,1500))
- preencher=lambda:rodar(JS_ASC_PREENCHER,ou_erro(lambda:rodar(JS_ASC_PRONTO,cb),1500))
+ preencher=lambda:rodar(JS_ASC_PREENCHER,ou_erro(lambda:rodar(JS_ASC_PRONTO,lambda x:cb(x) if x and x.get('ok') else falhou(x or dict(erro='O formulário não respondeu'))),1500))
  visit('/pedidos/novo',lambda:evaluate(JS_ASC_CATEGORIA.replace('VALOR',dados['categoria']),categoria))
 def dados_asc(x,**kw):
  """O que montar_asc precisa saber sobre um item do Radarr ou do Sonarr."""
@@ -321,7 +337,7 @@ def ensaiar(info,fim):
   x=max((i for i in read('pending.json',{}).get('data',[]) if i['app']=='sonarr' and i.get('imdb') and i.get('tmdb')),key=lambda i:(i.get('year') or 0,i['id']),default=None)
   if not x:meus_asc(contar);return
   v=prova['nova']=[dict(titulo=x['title'],imdb=x['imdb'],tmdb=x['tmdb'])]
-  montar_asc(dados_asc(x,ensaio=True,texto='teste',custo=info['custo'] or 100),lambda r:(v.append(r),meus_asc(contar)),v)
+  montar_asc(dados_asc(x,ensaio=True,texto='teste',custo=info['custo'] or 100),lambda r:(v.append(r),evaluate(JS_ASC_TRECHO,lambda h:(prova.update(nova_html=h),meus_asc(contar)))),v)
  def contar(l):info['abertos']=None if l is None else len(l);fim()
 def formulario():
  """Lê o custo, o saldo, o limite e quantos pedidos seus estão abertos. Não preenche nem envia nada."""
@@ -360,7 +376,7 @@ def formulario():
   proxima()
  def contar(l):
   info['abertos']=None if l is None else len(l);fim()
- win.show_all();visit('/',lambda:GLib.timeout_add(12000,lambda:(auth(entrou),False)[1]) if domain=='capybarabr.com' else auth(entrou))
+ win.show_all();visit('/',lambda:GLib.timeout_add(12000,lambda:(auth(entrou),False)[1]) if T['cloudflare'] else auth(entrou))
 JS_FORM="""const D=DADOS;let f=[...document.querySelectorAll('form')].find(f=>f.querySelector('[name=bounty]')&&f.querySelector('[name=category_id]'));
  if(!f||new URL(f.action,location.href).origin!==location.origin)return {erro:'Não reconheço o formulário deste site'};
  const campo=n=>[...f.querySelectorAll('[name="'+n+'"]')].find(e=>e.type!=='hidden');
@@ -511,7 +527,7 @@ def publicar():
   novo=next((r for r in l or [] if r['link'] not in antes and pedidos.norma(dados['nome']) in pedidos.norma(r['texto'])),None)
   if not novo:fim(pedidos.DUVIDA,'O site não mostrou o pedido na sua lista');return
   aprender(abertos=len(l),at=int(time.time()));fim(pedidos.PUBLICADO,sent=True,publicado=int(time.time()),link=base+novo['link'])
- win.show_all();visit('/',lambda:GLib.timeout_add(12000,lambda:(auth(entrou),False)[1]) if domain=='capybarabr.com' else auth(entrou))
+ win.show_all();visit('/',lambda:GLib.timeout_add(12000,lambda:(auth(entrou),False)[1]) if T['cloudflare'] else auth(entrou))
 def request_window():
  token=sys.argv[3];f='check-'+token+'.json';d=read(f,{})
  assert d['site']==domain and time.time()-d['at']<900

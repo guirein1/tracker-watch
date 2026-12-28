@@ -1,7 +1,0 @@
-{
-  "margem_horas": 6,
-  "padrao_privado": {"nome": "Outro tracker privado", "min_seed_horas": 168},
-  "trackers": {
-    "tracker.exemplo": {"nome": "Exemplo", "min_seed_horas": 72, "ratio_alternativo": 1.0, "limiar_pct": 10}
-  }
-}

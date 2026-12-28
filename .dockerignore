@@ -1,0 +1,7 @@
+*
+!*.py
+!*.js
+!*.html
+!style.css
+!LICENSE
+!docker/iniciar.sh

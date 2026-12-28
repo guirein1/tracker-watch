@@ -1,6 +1,5 @@
 # Tudo que o app grava é pessoal: leituras dos sites, aprovações, cookies e histórico.
 *.json
-!trackers.example.json
 *.db
 *.db-*
 *.sqlite*
@@ -12,7 +11,11 @@
 *.crt
 .env
 profiles/
+dados/
+vazio/
 capas/
 referencia/
 copias/
 __pycache__/
+testes-docker/tmp/
+testes-docker/fotos/

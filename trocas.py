@@ -7,18 +7,22 @@
 
 Reaproveitar usa hardlink, então o qBittorrent poderia escrever no arquivo original. Por isso todas as
 peças internas de cada arquivo são conferidas por hash antes de o torrent novo entrar."""
-import contextlib, hashlib, json, os, re, sqlite3, time, urllib.error, urllib.parse, uuid
+import contextlib, hashlib, json, os, re, time, urllib.error, urllib.parse, uuid
 from pathlib import Path
-import config
+import config as cfg
 from resume import bdec
 
-PROWLARR = config.BASE / 'config/prowlarr/prowlarr.db'
-API = {'capybarabr.com': 'capybarabr', 'samaritano.cc': 'samaritano'}   # sites com API; os outros não têm busca de versão nova
-CATEGORIA = 'reaproveitados'
-MINIMO = .5                  # abaixo disso baixaria mais do que reaproveita: pergunta antes
 GRANDE = 50 * 1024 * 1024    # arquivo que pode casar só pelo tamanho, se for o único
-DISCOS = '/mnt/'             # só apaga em disco montado aqui
-CERTEZA = 86400              # "não registrado" pode ser passageiro; "excluído" não
+
+
+def pasta(nome):
+    """discos: só apaga em disco montado ali; categoria: nome da pasta e da categoria no qBittorrent."""
+    return cfg.dados()['pastas'][nome]
+
+
+def minimo():
+    """Abaixo disso baixaria mais do que reaproveita: pergunta antes."""
+    return cfg.limite('aproveitar_pct') / 100
 
 
 class Recusado(Exception):
@@ -144,18 +148,10 @@ def confere(info, a, caminho):
 
 
 # ---------- sites
-def chave(site, banco=None):
+def chave(site):
     """Endereço e chave de API que o Prowlarr já usa."""
-    db = sqlite3.connect(f'file:{banco or PROWLARR}?mode=ro', uri=True)
-    try:
-        for (cfg,) in db.execute('select Settings from Indexers where Enable=1'):
-            s = json.loads(cfg)
-            k = (s.get('extraFieldData') or {}).get('apikey')
-            if k and s.get('definitionFile') == API.get(site):
-                return s['baseUrl'].rstrip('/'), k
-    finally:
-        db.close()
-    return None
+    i = cfg.no_prowlarr(site, [i for i in cfg.indexadores_prowlarr() if i['chave'] and i['base']])
+    return (i['base'], i['chave']) if i else None
 
 
 class Site:
@@ -225,7 +221,7 @@ def livre_para_apagar(q, t, todos, raizes):
     if any(f['progress'] == 1 and f['size'] >= GRANDE for f in fs):
         raise Recusado('parte dos arquivos já está completa')
     raiz = '/'.join(t['save_path'].split('/')[:3])
-    if not raiz.startswith(DISCOS) or not os.path.ismount(raiz):
+    if not raiz.startswith(pasta('discos')) or not os.path.ismount(raiz):
         raise Recusado('o disco não está montado')
     for f in fs:
         for x in (f['name'], f['name'] + '.!qB'):
@@ -294,18 +290,19 @@ def apagar(q, h, kind, raizes):
 
 
 # ---------- juntar
-ENTRADA = config.BASE / 'config/qbittorrent/reseed'    # /config/reseed no contêiner
+def entrada():
+    return cfg.pasta_config() / 'qbittorrent/reseed'    # /config/reseed no contêiner
 
 
-def adicionar_por_comando(conteudo, h, pasta):
+def adicionar_por_comando(conteudo, h, destino):
     """Entrega o .torrent ao programa, sem passar pela WebUI."""
     from seeds import docker
-    ENTRADA.mkdir(parents=True, exist_ok=True)
-    f = ENTRADA / f'troca-{h}.torrent'
+    entrada().mkdir(parents=True, exist_ok=True)
+    f = entrada() / f'troca-{h}.torrent'
     f.write_bytes(conteudo)
     try:
-        r = docker('exec', '-u', 'abc', '-e', 'HOME=/config', '-e', 'XDG_CONFIG_HOME=/config', '-e', 'XDG_DATA_HOME=/config', 'qbittorrent',
-                   'timeout', '30', '/app/qbittorrent-nox', '--add-stopped=true', '--save-path=' + pasta, '--category=' + CATEGORIA, '/config/reseed/' + f.name, timeout=60)
+        r = docker('exec', '-u', 'abc', '-e', 'HOME=/config', '-e', 'XDG_CONFIG_HOME=/config', '-e', 'XDG_DATA_HOME=/config', cfg.conexao('qbittorrent')['conteiner'],
+                   'timeout', '30', '/app/qbittorrent-nox', '--add-stopped=true', '--save-path=' + destino, '--category=' + pasta('categoria'), '/config/reseed/' + f.name, timeout=60)
         return r.returncode, ' '.join((r.stderr or r.stdout or '').split())[:120]
     finally:
         # O qBittorrent lê o arquivo logo depois que o comando volta.
@@ -313,9 +310,9 @@ def adicionar_por_comando(conteudo, h, pasta):
         f.unlink(missing_ok=True)
 
 
-def adicionar(q, conteudo, pasta):
+def adicionar(q, conteudo, destino):
     lim = uuid.uuid4().hex
-    campos = dict(savepath=pasta, category=CATEGORIA, stopped='true', paused='true', autoTMM='false', contentLayout='Original', skip_checking='false')
+    campos = dict(savepath=destino, category=pasta('categoria'), stopped='true', paused='true', autoTMM='false', contentLayout='Original', skip_checking='false')
     corpo = b''.join(f'--{lim}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode() for k, v in campos.items())
     corpo += f'--{lim}\r\nContent-Disposition: form-data; name="torrents"; filename="t.torrent"\r\nContent-Type: application/x-bittorrent\r\n\r\n'.encode() + conteudo + f'\r\n--{lim}--\r\n'.encode()
     q('torrents/add', corpo, 'multipart/form-data; boundary=' + lim).read()
@@ -341,9 +338,9 @@ def juntar(q, conteudo, locais, limite=3600, passo=5, renovar=None):
     raiz = max(peso, key=peso.get)
     casados = {i: p for i, p in casados.items() if p.startswith(raiz + '/')}
     f = fracao(arquivos, casados)
-    if f < MINIMO:
+    if f < minimo():
         raise Recusado(f'só {f:.0%} dos arquivos serviriam')
-    pasta = f'{raiz}/Downloads/{CATEGORIA}'
+    destino = f"{raiz}/Downloads/{pasta('categoria')}"
     feitos, entrou = [], False
 
     def esperar(seg):
@@ -357,7 +354,7 @@ def juntar(q, conteudo, locais, limite=3600, passo=5, renovar=None):
     try:
         with fase('Não consegui ligar os arquivos à versão nova'):
             for i, p in casados.items():
-                d = os.path.join(pasta, arquivos[i]['rel'])
+                d = os.path.join(destino, arquivos[i]['rel'])
                 os.makedirs(os.path.dirname(d), exist_ok=True)
                 if os.path.exists(d):
                     if not os.path.samefile(d, p):
@@ -370,7 +367,7 @@ def juntar(q, conteudo, locais, limite=3600, passo=5, renovar=None):
                 q = renovar()
         recusa = ''
         try:
-            adicionar(q, conteudo, pasta)
+            adicionar(q, conteudo, destino)
         except Exception as e:
             recusa = explicar(e)
         with fase('O qBittorrent parou de responder'):
@@ -378,7 +375,7 @@ def juntar(q, conteudo, locais, limite=3600, passo=5, renovar=None):
         if not entrou:
             recusa = recusa or 'não apareceu na lista'
             with fase(f'O qBittorrent recusou o torrent novo: {recusa}. Pelo outro caminho'):
-                codigo, aviso = adicionar_por_comando(conteudo, h, pasta)
+                codigo, aviso = adicionar_por_comando(conteudo, h, destino)
                 entrou = esperar(60)
             if not entrou:
                 raise Falha(f'O qBittorrent recusou o torrent novo: {recusa}. Pelo outro caminho: ' + (aviso or f'código {codigo}'))
@@ -435,7 +432,7 @@ def familia(t):
 def decidir(q, t, todos, raizes, candidatos, locais):
     """Plano para um torrent removido. `candidatos` é None quando o site não permite procurar."""
     opcao = melhor(t['name'], [c for c in candidatos or [] if c['hash'] != t['hash']], locais)
-    if opcao and opcao[0] >= MINIMO:
+    if opcao and opcao[0] >= minimo():
         return dict(acao='juntar', novo=dict(id=opcao[1]['id'], nome=opcao[1]['nome']), reuso=round(opcao[0], 3), motivo='')
     if opcao and not opcao[1]['arquivos']:
         return dict(acao='conferir', motivo='há versão nova, mas o site não informa os arquivos: ' + opcao[1]['nome'])

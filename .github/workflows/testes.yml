@@ -1,0 +1,39 @@
+name: Testes
+on:
+  push:
+    branches: ['**']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  codigo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install requests
+      - run: python3 test.py
+      - run: python3 test_config.py
+      - run: python3 test_acesso.py
+      - run: for f in *.js; do node --check --input-type=module < "$f"; done
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./testes-docker/preparar.sh
+      - name: Instalar
+        run: docker compose -f docker-compose.yml -f testes-docker/compose.yml up -d --build
+      - run: pip install playwright && playwright install --with-deps chromium
+      - name: Usar o pacote
+        run: python3 testes-docker/prova.py
+      - name: Registro
+        if: always()
+        run: |
+          docker image ls tracker-watch
+          docker compose -f docker-compose.yml -f testes-docker/compose.yml logs --tail 80 tracker-watch site
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fotos
+          path: testes-docker/fotos

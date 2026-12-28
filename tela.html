@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0f1419">
+<title>Janela dos sites • Tracker Watch</title>
+<link rel="stylesheet" href="/style.css">
+<body class="so">
+<div class="janela">
+  <form id="colar" class="barra">
+    <label for="texto">Colar na janela</label>
+    <input id="texto" type="password" autocomplete="off" placeholder="Clique no campo do site, depois cole aqui">
+    <button type="submit">Digitar</button>
+    <span id="estado" role="status">Conectando…</span>
+  </form>
+  <div id="tela"></div>
+</div>
+<script type="module" src="/tela.js"></script>
+</html>

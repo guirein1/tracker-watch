@@ -85,6 +85,8 @@ const mensagens = () => Object.entries(s.sites).flatMap(([site, d]) => (d.messag
 
 function situacao(d) {
   const a = d.agenda || {};
+  if (d.sistema === 'outro') return ['', 'só pelo qBittorrent'];
+  if (!d.ler) return ['cinza', 'pausado'];
   if (d.busy) return ['ambar', 'em uso agora'];
   if (a.ajuda === 'login') return ['verm', 'precisa entrar'];
   if (d.status === 'Sem sessão') return ['verm', 'falta entrar'];
@@ -150,7 +152,7 @@ function decisoes() {
   const out = [], ir = (a, abrir) => () => { if (abrir) abertos.add(abrir); location.hash = a; };
   for (const [site, d] of Object.entries(s.sites)) {
     const a = d.agenda || {}, entrar = () => agir('login', site);
-    if (d.busy) continue;
+    if (d.busy || !d.ler || d.sistema === 'outro') continue;
     if (a.ajuda === 'login') out.push(['l' + site, 'A sessão do ' + d.name + ' expirou', 'As outras leituras continuam. Este site volta sozinho depois que você entrar.', [['Entrar', entrar, 1]]]);
     else if (d.status === 'Sem sessão') out.push(['l' + site, 'Entre no ' + d.name + ' para começar', 'O app só lê o site depois do primeiro login.', [['Entrar', entrar, 1]]]);
     else if (a.ajuda === 'falha') out.push(['l' + site, d.name + ' não responde', plural(a.falhas, 'tentativa falhou', 'tentativas falharam') + '. Pode ser o site fora do ar ou uma verificação de segurança.', [['Entrar', entrar], ['Tentar agora', () => agir('collect', site), 1]]]);
@@ -225,13 +227,7 @@ function seeds() {
         ...(g.achados.length > limite ? [['mais', g.achados.length, () => el('div', {class: 'item baixo'}, botao('Mostrar mais', () => { limite += 50; desenhar(); }))]] : [])])];
     }),
     ...(grupos.length ? [] : [vazio('nada', filtro.seeds ? 'Nenhum torrent com esse texto.' : 'Nenhum problema encontrado nos torrents.')]),
-    ...(s.guard.length ? [['tg', s.guard, () => el('p', {class: 'fraco mais'}, frasesDoGuarda(s.guard[0]))]] : []),
   ];
-}
-
-function frasesDoGuarda(l) {
-  const m = /Radarr=(\d+), Sonarr=(\d+)/.exec(l);
-  return m ? 'O hnr-guard protege ' + plural(Number(m[1]), 'filme', 'filmes') + ' e ' + plural(Number(m[2]), 'série', 'séries') + ' contra troca de arquivo até o H&R ser cumprido.' : l;
 }
 
 function faixas(ns) {
@@ -271,7 +267,7 @@ function secaoCustos() {
 }
 
 function pedidos() {
-  filtro.destino ||= s.pedidos[0];
+  if (!s.pedidos.includes(filtro.destino)) filtro.destino = s.pedidos[0] || '';
   // Cada site tem o seu pedido: o que está parado em um não impede o outro.
   const data = s.pending.data || [], porItem = new Map(s.checks.filter(c => c.site === filtro.destino).map(c => [c.item.id, c])), existe = new Set(data.map(x => x.id));
   const enviados = s.checks.filter(c => c.approved), prontos = s.checks.filter(c => !c.approved && !andando(c)).sort((x, y) => livre(y) - livre(x));
@@ -288,7 +284,7 @@ function pedidos() {
       if (c.approved) return c.sent ? (c.link ? [['Ver no site', () => window.open(c.link, '_blank', 'noopener')]] : []) : [['Cancelar', f('cancelar')], ['Abrir formulário', () => abrirFormulario(c)], ['Já enviei', f('enviado'), 1]];
       if (livre(c)) return [['Descartar', f('descartar')], ...(pedir ? [pedir] : [['Revisar pedido', () => abrirAprovacao(c), 1]])];
       if (c.result === 'Não publicado') return [['Descartar', f('descartar')], ['Conferir de novo', f('reconferir')], ...(pedir ? [pedir] : [])];
-      return [['Descartar', f('descartar')], ['Procurar no computador', f('review', c.item.id)], ...(['Inconclusivo', 'Já existe'].includes(c.result) ? [['Tentar de novo', f('reconferir')]] : [])];
+      return [['Descartar', f('descartar')], ['Procurar na janela', f('review', c.item.id)], ...(['Inconclusivo', 'Já existe'].includes(c.result) ? [['Tentar de novo', f('reconferir')]] : [])];
     };
     const texto = c => c.result === 'Publicando' ? 'Publicando agora' : c.result === 'Envio não confirmado' ? 'Enviado, mas ' + (c.motivo || 'sem confirmação').replace(/^./, l => l.toLowerCase()) + '. Confira no site' : c.publicado ? 'Pedido por ' + pontos(c.custo) + (existe.has(c.item.id) ? '' : ', e já saiu das pendências') : c.sent ? (existe.has(c.item.id) ? 'Enviado' : 'Enviado, e já saiu das pendências') : c.approved ? 'Aprovado, falta confirmar o envio' : livre(c) ? 'Sem pedido aberto' : c.result === 'Possível duplicata' ? 'Já parece ter pedido' : (c.motivo || 'Não deu para concluir');
     return [topo, cs.length ? lista(parte, cs.slice(0, limite).map(c => [c.token, [c.result, c.approved, c.sent, c.matches, c.motivo, existe.has(c.item.id), s.custos[c.site]?.impede, s.custos[c.site]?.custo], () => el('div', {class: 'item'}, capa(c.item),
@@ -307,7 +303,7 @@ function pedidos() {
   v = v.filter(x => (!filtro.genero || (x.genres || []).includes(filtro.genero)) && contem(x.title + ' ' + (x.original || ''), 'pedidos'));
   const quantos = [filtro.app, filtro.categoria, filtro.genero].filter(Boolean).length;
   const destino = s.custos[filtro.destino] || {}, rotulo = h => nomeSite(h) + (s.custos[h]?.custo ? ', ' + pontos(s.custos[h].custo) : '');
-  return [topo, ...secaoCustos(),
+  return [topo, ...(s.pedidos.length ? secaoCustos() : [vazio('sem-destino', 'Nenhum tracker aceita pedidos agora. Ligue em Ajustes, Trackers, Editar.')]),
     ['barra', s.pedidos.map(rotulo), () => el('div', {class: 'barra'}, busca('pedidos', 'Buscar título'),
       el('button', {id: 'abrir-filtros', on: {click: () => { filtrosAbertos = !filtrosAbertos; desenhar(); }}}), el('div', {class: 'filtros'}),
       el('label', {}, 'Pedir em', el('select', {on: {change: e => { filtro.destino = e.target.value; desenhar(); }}}, s.pedidos.map(h => el('option', {value: h, selected: h === filtro.destino}, rotulo(h)))))),
@@ -317,7 +313,7 @@ function pedidos() {
     }],
     v.length ? lista('itens', v.slice(0, limite).map(x => [x.id, [x, porItem.get(x.id)?.result, fora(x), qual(x), filtro.destino, destino.impede, destino.custo, destino.tipos], () => el('div', {class: 'item pedido'}, capa(x),
       el('div', {}, semAno(x.title) + (x.year ? ' (' + x.year + ')' : ''), el('small', {}, x.season ? 'Temporada ' + x.season + ' • ' + (x.episodes.length === 1 ? 'falta o episódio ' : 'faltam os episódios ') + faixas(x.episodes) : x.original !== x.title ? 'Original: ' + x.original : x.category || 'Filme'), qual(x) ? el('small', {}, qual(x)) : null, fora(x).length ? el('small', {}, fora(x).join(' • ')) : null),
-      el('div', {class: 'acoes'}, porItem.has(x.id) ? botao(({'Na fila': 'Na fila', Publicando: 'Publicando…'})[porItem.get(x.id).result] || 'Conferindo…', () => {}, false, {disabled: true}) : !destino.impede && sabePedir(destino, x) ? botao('Pedir por ' + pontos(destino.custo), () => agir('pedir', filtro.destino, x.id, null, {custo: destino.custo}), false, {'aria-label': 'Pedir ' + nomeItem(x) + ' no ' + nomeSite(filtro.destino) + ' por ' + pontos(destino.custo)}) : botao('Verificar', () => agir('buscar', filtro.destino, x.id), false, {'aria-label': 'Verificar pedidos de ' + nomeItem(x)})))]))
+      el('div', {class: 'acoes'}, porItem.has(x.id) ? botao(({'Na fila': 'Na fila', Publicando: 'Publicando…'})[porItem.get(x.id).result] || 'Conferindo…', () => {}, false, {disabled: true}) : !filtro.destino ? null : !destino.impede && sabePedir(destino, x) ? botao('Pedir por ' + pontos(destino.custo), () => agir('pedir', filtro.destino, x.id, null, {custo: destino.custo}), false, {'aria-label': 'Pedir ' + nomeItem(x) + ' no ' + nomeSite(filtro.destino) + ' por ' + pontos(destino.custo)}) : botao('Verificar', () => agir('buscar', filtro.destino, x.id), false, {'aria-label': 'Verificar pedidos de ' + nomeItem(x)})))]))
       : vazio('nada', pendentes.length ? 'Nenhum título com esses filtros.' : 'Nada pendente no Radarr nem no Sonarr.'),
     ...mais(v.length)];
 }
@@ -352,14 +348,14 @@ const AUTOMACOES = [
   ['disco', 'Retomar torrents quando um disco volta', 'Confere se é o disco certo e se os arquivos estão completos antes de retomar.'],
   ['reinicio', 'Reiniciar o qBittorrent se ele não enxergar o disco', 'Interrompe todos os torrents por alguns minutos. Só age se a opção acima estiver ligada.'],
   ['parados', 'Retomar torrents parados que devem seed', 'Vale para H&R pendente e pedido de reseed. Inclui os que você parou à mão.'],
-  ['busca', 'Conferir títulos em segundo plano', 'Até 4 por dia em cada site. Confirma no Radarr ou no Sonarr que o título não existe e se já há pedido aberto.'],
+  ['busca', 'Conferir títulos em segundo plano', 'Poucas por dia, só nos sites com pedidos em “Também sozinho”. Confirma no Radarr ou no Sonarr que o título não existe e se já há pedido aberto.'],
   ['publicar', 'Pedir sozinho o que não existe', 'Publica pela sua conta, com o custo mostrado em Pedidos. Na dúvida, não publica. Precisa da opção acima ligada.'],
   ['juntar', 'Trocar torrent removido pela versão nova', 'Reaproveita os arquivos iguais e baixa só o que falta. Vale também para episódios que viraram pacote.'],
   ['apagar', 'Apagar torrent removido que não terminou de baixar', 'Apaga o torrent e os arquivos, só se nenhum outro torrent nem a biblioteca usar o que foi baixado.'],
   ['soltar', 'Tirar do qBittorrent o removido completo e sem versão nova', 'Os arquivos ficam. Trocas futuras são do Radarr e do Sonarr.'],
 ];
 function automacoes() {
-  return [titulo('ta', 'Automações'), lista('auto', AUTOMACOES.map(([k, t, sub]) => [k, s.modos[k], () => {
+  return [titulo('ta', 'Automações'), lista('auto', AUTOMACOES.filter(([k]) => !s.docker || !['disco', 'reinicio'].includes(k)).map(([k, t, sub]) => [k, s.modos[k], () => {
     const e = el('select', {'aria-label': t, on: {change: ev => agir('automacao', '', null, null, {nome: k, modo: ev.target.value})}}, [['observar', 'Só observar'], ['ligada', 'Ligada'], ['desligada', 'Desligada']].filter(([v]) => !['busca', 'publicar'].includes(k) || v !== 'observar').map(([v, n]) => el('option', {value: v}, n)));
     e.value = s.modos[k];
     return el('div', {class: 'item'}, el('div', {}, t, el('small', {}, sub)), el('div', {class: 'acoes'}, e));
@@ -373,22 +369,10 @@ function automacoes() {
 function secaoAvisos() {
   const a = s.avisos, chave = (k, t, sub) => [k, a[k], () => { const e = el('select', {'aria-label': t, on: {change: ev => agir('avisos', '', null, null, {[k]: ev.target.value === 'sim'})}}, el('option', {value: 'nao'}, 'Desligado'), el('option', {value: 'sim'}, 'Ligado')); e.value = a[k] ? 'sim' : 'nao'; return el('div', {class: 'item'}, el('div', {}, t, el('small', {}, sub)), el('div', {class: 'acoes'}, e)); }];
   return [titulo('tv', 'Avisos no celular'), lista('avisos', [
-    chave('avisos', 'Avisar quando algo precisar de você', 'Login expirado, site ou disco fora do ar e H&R parado. Entre 22h e 8h, espera a manhã.'),
-    ...(a.avisos ? [chave('resumo', 'Resumo diário às 9h', 'Uma frase com o que está pendente.'),
+    chave('avisos', 'Avisar quando algo precisar de você', 'Login expirado, site ou disco fora do ar e H&R parado. Respeita as horas de silêncio.'),
+    ...(a.avisos ? [chave('resumo', 'Resumo diário', 'Uma frase com o que está pendente.'),
       ['canal', a.topico, () => el('div', {class: 'item'}, el('div', {}, 'Canal: ', el('code', {}, a.topico), el('small', {}, 'Instale o app ntfy no celular, toque em + e digite este canal. Ele funciona como senha: não compartilhe.')), el('div', {class: 'acoes'}, botao('Copiar', () => recado(copiar(a.topico) ? 'Canal copiado.' : 'Selecione e copie o canal.')), botao('Enviar teste', () => agir('testar-aviso', ''), 1)))]] : [])]),
-  ['nota-av', 0, () => el('p', {class: 'fraco mais'}, 'Os avisos passam pelo ntfy.sh, um serviço externo. O texto nunca cita sites, títulos ou torrents.')]];
-}
-
-function ajustes() {
-  return [titulo('ts', 'Sites'), lista('sites', Object.entries(s.sites).map(([site, d]) => {
-    const [cor, texto] = situacao(d), a = d.agenda || {}, precisa = d.status === 'Sem sessão' || a.ajuda === 'login';
-    const lido = d.at ? ['Lido ', hora(d.at)] : ['Sem leitura'];
-    return [site, [cor, texto, d.at, a, d.busy, d.failed], () => el('div', {class: 'item'}, el('i', {class: 'e ' + cor}),
-      el('div', {}, d.name, el('small', {}, ...(texto ? [texto[0].toUpperCase() + texto.slice(1), ' • '] : []), ...lido, ...(a.proxima && !d.busy ? [' • próxima ', hora(a.proxima, 'futuro')] : [])),
-        d.failed?.length ? el('small', {}, 'Não consegui ler: ' + d.failed.join(', ')) : null, a.erro ? el('small', {}, 'Último erro: ' + a.erro) : null),
-      el('div', {class: 'acoes'}, d.at && botao('Abrir caixa', () => agir('inbox', site), false, {disabled: d.busy}), d.status !== 'Sem sessão' && botao('Ler agora', () => agir('collect', site), false, {disabled: d.busy}), botao('Entrar', () => agir('login', site), precisa, {disabled: d.busy})))];
-  })),
-  ['nota', 0, () => el('p', {class: 'fraco mais'}, 'Entrar e Abrir caixa abrem uma janela no computador onde o app está instalado. Marque “Lembrar” no login para a sessão durar mais.')], ...automacoes(), ...secaoAvisos()];
+  ['nota-av', 0, () => el('p', {class: 'fraco mais'}, 'Os avisos passam pelo servidor do ntfy, que por padrão é externo. O texto nunca cita sites, títulos ou torrents.')]];
 }
 
 // ---------- desenho ----------
@@ -401,10 +385,11 @@ function desenhar() {
 
   const avisos = [];
   if (falhou) avisos.push('Sem contato com o painel. Os dados abaixo são da última leitura.');
-  else if (s.ciclo && s.agora - s.ciclo > 180) avisos.push('As leituras automáticas pararam há ' + duracao(s.agora - s.ciclo) + '. Reinicie o serviço tracker-watch.');
+  else if (s.ciclo && s.agora - s.ciclo > 180) avisos.push('As leituras automáticas pararam há ' + duracao(s.agora - s.ciclo) + '. Reinicie o app.');
   if (s.qerror) avisos.push('Não consegui ler o qBittorrent. Mostro a última leitura e tento de novo sozinho.');
   if (s.pending.error) avisos.push('Não consegui atualizar as pendências. Mostro a última leitura e tento de novo sozinho.');
-  if (!s.regras) avisos.push('Não encontrei as regras de H&R (trackers.json). Copie trackers.example.json e ajuste. A contagem de seed está desligada.');
+  if (s.config_problema) avisos.push(s.config_problema);
+  if (!s.regras) avisos.push('Não encontrei as regras de H&R (trackers.json). A contagem de seed está desligada.');
   if (s.falhas.length) avisos.push('Sem dados de: ' + s.falhas.join(', ') + '.');
   encaixar($('avisos'), avisos.map(a => [a, a, () => el('p', {}, a)]));
 
@@ -415,7 +400,7 @@ function desenhar() {
     seeds: ['Seeds', ['qBittorrent: ', ...lidoEm(s.qtime), '.']],
     pedidos: ['Pedidos', ['Só entra o que é monitorado, já foi lançado e não está baixando.']],
     mensagens: ['Mensagens', ['Primeira página de cada caixa. Ler aqui não marca nada como lido no site.']],
-    ajustes: ['Ajustes', ['Sites, automações e avisos.']],
+    ajustes: ['Ajustes', ['Trackers, conexões, regras e avisos. O que você muda aqui vale na hora.']],
   }[area];
   if ($('titulo').textContent !== cabeca[0]) $('titulo').textContent = cabeca[0];
   $('sub').replaceChildren(...cabeca[1]);
@@ -446,6 +431,8 @@ function marcarVistas() {
 let sumir;
 function recado(t) { $('recado').textContent = t; clearTimeout(sumir); sumir = setTimeout(() => { $('recado').textContent = ''; }, 7000); }
 async function agir(action, site, id, token, extra = {}) {
+  // Tem de abrir já no clique: depois da resposta, o navegador bloqueia a aba.
+  if (s.tela && (['login', 'inbox', 'review'].includes(action) || extra.onde === 'computador')) window.open('/tela', 'tela-do-tracker-watch');
   recado('Conferindo…');
   try {
     const r = await fetch('/action', {method: 'POST', headers: {'X-Review': document.querySelector('meta[name=review]').content, 'Content-Type': 'application/json'}, body: JSON.stringify({action, site, id, token, confirm: action === 'approve', ...extra})});
@@ -480,7 +467,7 @@ function pintarAprovacao() {
   const velho = livre(c) && agora() - c.at > FRESCO, espera = andando(c) || velho;
   $('ap-estado').textContent = espera ? 'Conferindo de novo se ninguém pediu. Leva até um minuto.'
     : livre(c) ? 'Conferido agora há pouco, sem pedido aberto. O formulário abre com o rascunho copiado; a recompensa e o envio são com você.'
-    : c.result === 'Possível duplicata' ? 'Alguém já parece ter pedido: ' + (c.matches || []).join(' / ') : (c.motivo || 'Não deu para concluir') + '. Tente mais tarde ou procure no computador.';
+    : c.result === 'Possível duplicata' ? 'Alguém já parece ter pedido: ' + (c.matches || []).join(' / ') : (c.motivo || 'Não deu para concluir') + '. Tente mais tarde ou procure na janela.';
   $('ap-sim').disabled = $('ap-pc').disabled = !livre(c) || espera;
 }
 // A aba abre já no clique, senão o navegador bloqueia; se o painel recusar, ela é fechada.
@@ -488,7 +475,7 @@ function abrirFormulario(c, antes) {
   const aba = window.open('about:blank', '_blank'), copiou = copiar(c.draft);
   const ir = ok => {
     if (!ok) { aba?.close(); return; }
-    if (aba) { aba.opener = null; aba.location.href = s.formularios[c.site]; } else { recado('O navegador bloqueou a nova aba. Use Abrir formulário em Aprovados.'); return; }
+    if (aba) { aba.opener = null; aba.location.href = s.formularios[c.site] || 'https://' + (s.sites[c.site]?.endereco || c.site); } else { recado('O navegador bloqueou a nova aba. Use Abrir formulário em Aprovados.'); return; }
     recado(copiou ? 'Rascunho copiado. Cole no formulário do site.' : 'Copie o rascunho em Aprovados e cole no formulário.');
   };
   antes ? antes().then(ir) : ir(true);
@@ -502,6 +489,7 @@ $('atualizar').onclick = () => agir('refresh');
 async function carregar() {
   try {
     const r = await fetch('/state');
+    if (r.status === 401) return location.reload();   // a sessão venceu: volta para a senha
     if (!r.ok) throw Error();
     const primeira = !s;
     s = await r.json(); desvio = s.agora - Date.now() / 1000; falhou = false;
