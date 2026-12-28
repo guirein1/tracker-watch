@@ -15,19 +15,33 @@ Painel para quem usa Radarr, Sonarr, Prowlarr e qBittorrent com trackers privado
 
 ## Instalar
 
-Precisa de Linux com Docker e Docker Compose. Em uma pasta nova:
+Precisa de Docker com Docker Compose, em um computador Linux, servidor ou NAS. Não precisa de tela.
 
 ```sh
-curl -fLO https://raw.githubusercontent.com/guirein1/tracker-watch/v0.1.0/docker-compose.yml
-curl -fL -o .env https://raw.githubusercontent.com/guirein1/tracker-watch/v0.1.0/.env.example
+mkdir tracker-watch
+curl -fL https://github.com/guirein1/tracker-watch/archive/refs/tags/v0.1.0.tar.gz | tar xz --strip-components=1 -C tracker-watch
+cd tracker-watch
+cp .env.example .env
 nano .env
 docker compose up -d --build
 docker compose logs tracker-watch
 ```
 
-No `.env`, preencha `PUID` e `PGID` iguais aos do seu qBittorrent e `TORRENTS` com a pasta dos torrents. O último comando mostra a **senha do painel**, que só aparece no primeiro início. A primeira montagem baixa os programas do Debian e leva alguns minutos.
+No `.env`, preencha `PUID` e `PGID` iguais aos do seu qBittorrent e `TORRENTS` com a pasta dos torrents. O último comando mostra a **senha do painel**, que só aparece no primeiro início. A primeira montagem baixa os programas do Debian, leva alguns minutos e ocupa cerca de 1,3 GB.
 
-Depois, abra http://127.0.0.1:8796 e siga esta ordem em **Ajustes**:
+### Em um NAS ou servidor sem tela
+
+Você instala lá e faz tudo pelo navegador do seu computador, até o login nos sites:
+
+1. No `.env`, ponha `ESCUTAR=0.0.0.0` antes de subir.
+2. No seu computador, abra `http://IP-DO-NAS:8796` pela rede local, ou `http://IP-DO-TAILSCALE:8796` pelo Tailscale.
+3. Entre com a senha do painel. O botão **Entrar** de cada site abre a janela de login em outra aba do seu navegador. Ela roda no NAS e aparece para você.
+
+Pela rede local, sem HTTPS, o que você digita passa sem criptografia. Em rede que não é só sua, use o Tailscale, que criptografa o caminho.
+
+### Primeiro uso
+
+Abra http://127.0.0.1:8796 (ou o endereço do NAS) e siga esta ordem em **Ajustes**:
 
 1. **Conexões:** ponha o endereço e a chave de API do Radarr e do Sonarr, e o usuário e a senha do qBittorrent.
 2. **Trackers:** adicione o seu site. Se não souber o sistema, deixe em "Descobrir depois do login".
@@ -58,6 +72,7 @@ As pastas de configuração do qBittorrent e do Prowlarr são opcionais e entram
 A cada mudança, um teste automático instala o pacote em uma máquina limpa, ao lado do Radarr, do Sonarr, do Prowlarr e do qBittorrent, com um site de mentira:
 
 - senha do painel, conexões e cadastro de tracker;
+- painel e janela de login abertos pelo endereço de rede, só com a senha;
 - login no site pela janela dentro do navegador;
 - leitura das mensagens do site e reconhecimento do sistema UNIT3D;
 - conferência de um arquivo peça por peça e volta a semear;
@@ -70,12 +85,12 @@ O app também mostra quanto tempo de seed falta, troca torrent removido pela ver
 - **Sites com Cloudflare.** A verificação pode recusar a janela dentro do Docker. Se recusar, o app não tem como contornar. É o que mais precisamos que você teste.
 - **Outros sistemas.** O app lê UNIT3D, Amigos Share e sites com `/mailbox` e `/hnr`. Nos outros, acompanha só pelo qBittorrent.
 - Retomar torrents quando um disco volta e reiniciar o qBittorrent não funcionam no Docker.
-- Só foi testado em processador x86-64.
+- Só foi testado em processador x86-64, em Linux. Em NAS de verdade (Synology, QNAP, Unraid, TrueNAS) e em ARM, ainda não.
 - A tela está só em português, e parte do código é compacta demais.
 
 ## Segurança e privacidade
 
-- O painel só atende neste computador. Para abrir na rede, use `ESCUTAR=0.0.0.0` no `.env`. **Nunca exponha na internet**: use uma VPN.
+- De fábrica, o painel só atende no próprio computador. `ESCUTAR=0.0.0.0` abre para a rede, sempre com senha. **Nunca abra a porta no roteador**: de fora de casa, use Tailscale ou outra VPN.
 - A pasta `dados/` guarda os logins dos sites, as chaves e a senha do qBittorrent. Não compartilhe nem ponha em cópia pública.
 - Nada é enviado para nós. O app só fala com os seus programas, com os sites que você cadastrou e, se você ligar, com o ntfy.
 - O contêiner não recebe acesso ao Docker e roda sem root. O isolamento extra do navegador costuma ser negado pelo Docker; nesse caso vale só o do contêiner, e o registro avisa. Por isso, cadastre só sites em que você confia.
@@ -90,8 +105,8 @@ Em **Ajustes > Relatório**, o app monta um texto com versões e estados, sem no
 
 ## Atualizar, voltar e remover
 
-- **Atualizar:** copie a pasta `dados/`, troque a versão nas duas linhas do `docker-compose.yml` e rode `docker compose up -d --build`.
-- **Voltar:** ponha a versão antiga e a cópia de `dados/` no lugar.
+- **Atualizar:** pare com `docker compose down`, copie `dados/`, repita o `curl` com a versão nova sobre a mesma pasta e rode `docker compose up -d --build`. O `.env` e os seus dados ficam.
+- **Voltar:** faça o mesmo com a versão antiga e ponha a cópia de `dados/` no lugar.
 - **Remover:** `docker compose down` e apague a pasta. Seus torrents e programas não são tocados.
 
 ## Rodar sem Docker

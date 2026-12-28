@@ -1,7 +1,6 @@
 # Só para testes: instala o pacote ao lado de programas de verdade e de um site de mentira.
 services:
   tracker-watch:
-    build: !override .
     environment:
       GIO_USE_VFS: local
     volumes:

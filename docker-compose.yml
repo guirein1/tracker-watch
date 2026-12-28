@@ -1,7 +1,7 @@
 # Tracker Watch, versão de teste. Copie .env.example para .env, ajuste e rode: docker compose up -d
 services:
   tracker-watch:
-    build: https://github.com/guirein1/tracker-watch.git#v0.1.0
+    build: .
     image: tracker-watch:0.1.0
     container_name: tracker-watch
     restart: unless-stopped

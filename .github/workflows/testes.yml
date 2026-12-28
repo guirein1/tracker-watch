@@ -2,6 +2,7 @@ name: Testes
 on:
   push:
     branches: ['**']
+    tags: ['v*']
   pull_request:
 permissions:
   contents: read
@@ -39,3 +40,19 @@ jobs:
         with:
           name: fotos
           path: testes-docker/fotos
+  instalar-da-versao:
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Seguir o README, sem Git
+        run: |
+          mkdir tracker-watch
+          curl -fL "https://github.com/$GITHUB_REPOSITORY/archive/refs/tags/$GITHUB_REF_NAME.tar.gz" | tar xz --strip-components=1 -C tracker-watch
+          cd tracker-watch
+          mkdir ../torrents
+          sed "s#^TORRENTS=.*#TORRENTS=$PWD/../torrents#" .env.example > .env
+          docker compose up -d --build
+          for i in $(seq 30); do curl -sf http://127.0.0.1:8796/saude && break; sleep 1; done
+          curl -sf http://127.0.0.1:8796/ | grep -q 'Senha do painel'
+          docker compose logs tracker-watch | grep 'Tracker Watch 0'

@@ -14,6 +14,7 @@ chmod 644 ./*.key ./*.crt
 cat > ../../.env <<F
 PUID=1234
 PGID=1234
+ESCUTAR=0.0.0.0
 TORRENTS=$PWD/torrents
 QBITTORRENT_CONFIG=$PWD/qbittorrent
 PROWLARR_CONFIG=$PWD/prowlarr

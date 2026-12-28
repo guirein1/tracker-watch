@@ -7,7 +7,9 @@ AQUI = Path(__file__).resolve().parent
 TMP, FOTOS = AQUI / 'tmp', AQUI / 'fotos'
 FOTOS.mkdir(exist_ok=True)
 COMPOSE = ['docker', 'compose', '-f', str(AQUI.parent / 'docker-compose.yml'), '-f', str(AQUI / 'compose.yml'), '--project-directory', str(AQUI.parent)]
-URL = 'http://127.0.0.1:8796'
+# Pelo endereço de rede, como quem instala em um NAS e abre em outro computador.
+IP = subprocess.run(['hostname', '-I'], capture_output=True, text=True, check=True).stdout.split()[0]
+URL = f'http://{IP}:8796'
 SITE = 'site-teste.example'
 
 
@@ -74,6 +76,7 @@ with sync_playwright() as p:
     erros = []
     pg.on('pageerror', lambda e: erros.append(str(e)))
     pg.goto(URL)
+    confere(f'painel aberto pela rede, sem HTTPS ({IP})', not pg.evaluate('isSecureContext'))
     pg.screenshot(path=FOTOS / '1-entrada.png')
     pg.fill('#senha', 'errada-errada'); pg.click('button[type=submit]')
     pg.get_by_text('Senha incorreta.').wait_for()
@@ -134,6 +137,10 @@ with sync_playwright() as p:
     j.wait_for_timeout(2500)
     j.screenshot(path=FOTOS / '6-depois.jpg', type='jpeg', quality=40)
     try:
+        # Sem a senha, a janela não abre nem para quem está na rede.
+        fora = nav.new_context()
+        for x in ('/tela/ws', '/novnc/core/rfb.js', '/state'):
+            confere(x + ' recusado sem senha', fora.request.get(URL + x).status == 401)
         ate('sessão confirmada', lambda: ler_site().get('status') == 'Conectado', 30)
     except SystemExit:
         for n in ('3-janela', '4-digitado', '5-dentro-do-site', '6-depois'):    # só o site de mentira aparece aqui
